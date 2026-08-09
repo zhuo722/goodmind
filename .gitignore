@@ -11,6 +11,7 @@ target/
 .DS_Store
 .env.*
 !.env.example
+!frontend/.env.local.example
 data/
 dist/
 *.gguf
@@ -24,3 +25,7 @@ dist/
 *.log
 *.zip
 *.tar.gz
+.history/
+node_modules/
+.next/
+*.tsbuildinfo

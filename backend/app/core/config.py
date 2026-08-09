@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "mindbridge-qwen2.5-7b-ft:latest"
     finetuned_model_name: str = "mindbridge-qwen2.5-7b-ft:latest"
-    finetuned_model_dir: str = "models/mindbridge-qwen2.5-7b-ft"
+    finetuned_model_dir: str = "backend/models/mindbridge-qwen2.5-7b-ft"
     finetuned_model_file: str = "mindbridge-qwen2.5-7b-ft-q4_k_m.gguf"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     chroma_snapshot_dir: str = "data/chroma-snapshots"
     chroma_snapshot_keep: int = 5
     embedding_timeout_seconds: float = 30.0
-    rag_eval_dataset: str = "app/rag_eval/mindbridge-rag-eval.json"
+    rag_eval_dataset: str = "backend/app/rag_eval/mindbridge-rag-eval.json"
     rag_eval_output: str = "target/rag-eval-report.json"
     rag_eval_enabled: bool = False
     rag_eval_exit_after_run: bool = False
@@ -86,7 +86,7 @@ class Settings(BaseSettings):
 
     @property
     def project_root(self) -> Path:
-        return Path(__file__).resolve().parents[2]
+        return Path(__file__).resolve().parents[3]
 
 
 @lru_cache

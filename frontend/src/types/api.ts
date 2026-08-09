@@ -1,0 +1,97 @@
+export interface Authority {
+  authority: string;
+}
+
+export interface Profile {
+  id: number;
+  username: string;
+  displayName: string;
+  roles: Authority[];
+}
+
+export interface StoredAuth {
+  token: string;
+  username: string;
+  displayName: string;
+  roles: Authority[];
+}
+
+export interface HealthStatus {
+  status: string;
+}
+
+export interface AgentStatus {
+  provider: string;
+  model: string;
+  realModelEnabled: boolean;
+}
+
+export interface Report {
+  id: number;
+  sessionId: string;
+  username: string;
+  displayName: string;
+  content: string;
+  intent: string;
+  emotion: string;
+  emotionScore: number;
+  riskLevel: string;
+  confidence: number;
+  summary: string;
+  createdAt: string;
+}
+
+export interface RiskCase {
+  id: number;
+  reportId: number;
+  riskLevel: string;
+  status: string;
+  owner: string;
+  summary: string;
+  handoffSummary: string;
+  acknowledgedBy?: string;
+  acknowledgedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ToolRecord {
+  id: number;
+  reportId: number;
+  status: string;
+  message: string;
+  createdAt: string;
+  channel?: string;
+  recipient?: string;
+  filePath?: string;
+}
+
+export interface ConversationMessage {
+  role: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface Conversation {
+  sessionId: string;
+  title: string;
+  messages: ConversationMessage[];
+}
+
+export interface KnowledgeStatus {
+  databaseChunks: number;
+  vectorAvailable: boolean;
+  vectorChunks?: number;
+}
+
+export interface KnowledgeIngestResult {
+  source: string;
+  chunks: number;
+}
+
+export type ChatStreamEvent =
+  | { type: "meta"; sessionId: string }
+  | { type: "token"; content: string }
+  | { type: "error"; message: string }
+  | { type: "done" };
+
