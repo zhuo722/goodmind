@@ -24,11 +24,11 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
 def get_db():
-    db = SessionLocal()
+    db = SessionLocal()  # 创建数据库会话：创建一个用于操作数据库的对象db
     try:
-        yield db
+        yield db         # 把会话交给接口使用，FastAPI 不仅要拿到 db，还要在接口执行结束后关闭它
     finally:
-        db.close()
+        db.close()       # 无论是否报错，都关闭会话
 
 
 def session_scope() -> Session:

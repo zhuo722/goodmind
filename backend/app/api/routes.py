@@ -34,12 +34,12 @@ def profile(user: Annotated[UserAccount, Depends(current_user)]):
         "roles": [authority(role) for role in user.roles],
     }
 
-
+# 注册一个 POST 接口
 @router.post("/api/chat/stream")
 async def chat_stream(
-    request: ChatRequest,
-    user: Annotated[UserAccount, Depends(current_user)],
-    db: Annotated[Session, Depends(get_db)],
+    request: ChatRequest, # fastapi自动 1.读取 JSON 2.校验必填字段+校验字段类型 3.转换成 Python 对象
+    user: Annotated[UserAccount, Depends(current_user)], # orm对象
+    db: Annotated[Session, Depends(get_db)], # 参数 db 是一个 SQLAlchemy Session，它不需要调用接口的人传入，而是由 FastAPI 调用 get_db() 自动提供。Annotated 是 Python 的类型标注工具，可以在一个类型上附加额外信息。
 ):
     if "ROLE_ADMIN" in user.roles:
         raise HTTPException(403, "管理员账号只能查看后台记录，不能发起学生对话。")

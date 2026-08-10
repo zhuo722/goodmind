@@ -22,17 +22,23 @@ from app.services.trace import AgentTraceService
 
 @dataclass
 class AgentToolPlan:
+    """一轮对话结束后需要执行的工具计划。"""
+
     report_id: int | None
     risk_level: str | None
 
     @property
     def requires_tools(self) -> bool:
+        # 只有产生了心理报告，才需要调度后续通知等工具。
         return self.report_id is not None
 
 
 @dataclass
 class AgentHarnessOutcome:
+    """汇总一轮 Agent 运行产生的业务结果，供回复生成和追踪使用。"""
+
     session: ChatSession
+    # original_input 用于保存用户原话；model_input 是隐私脱敏后交给模型的文本。
     original_input: str
     model_input: str
     intent: IntentType
@@ -47,28 +53,37 @@ class AgentHarnessOutcome:
 
 
 class MindBridgeAgentHarness:
-    """Runtime harness for one MindBridge agent turn.
+    """编排 MindBridge Agent 的一轮完整对话。
 
-    The harness owns business orchestration around the agent runtime. HTTP/SSE
-    code can stay thin while this class manages input preparation, persistence,
-    risk report creation, tool planning, and trace data.
+    该类负责输入准备、Agent 调用、数据持久化、风险报告、工具计划和追踪数据，
+    使 HTTP/SSE 接口层只需负责接收请求和返回响应。
     """
 
     def __init__(self, db: Session, settings: Settings):
+        # 同一轮编排共用一个数据库会话和一份应用配置。
         self.db = db
         self.settings = settings
         self.privacy = PrivacySanitizer()
         self.memory = RedisShortTermMemoryStore(settings)
 
     def run(self, user: UserAccount, request: ChatRequest) -> AgentHarnessOutcome:
+        """执行一轮 Agent 编排，并返回上层生成回复所需的全部结果。"""
+        # 1. 保留原始文本用于存档，另外生成脱敏文本供模型使用。
         original_input = request.message.strip()
         model_input = self.privacy.sanitize(original_input)
+
+        # 2. 恢复旧会话或新建会话，然后让 Agent Runtime 执行意图、风险与上下文编排。
         session = self._resolve_session(user, request.sessionId, original_input)
         agent_run = create_agent_runtime(self.db, self.settings).run(user, session, original_input, model_input)
+
+        # 3. Agent 运行成功后再保存用户消息，同步到数据库和短期记忆。
         self.save_message(user, session, MessageRole.USER, original_input)
 
+        # 4. 仅在 Agent 判定需要时生成心理报告，普通聊天不会创建。
         report = self._create_report(user, session, original_input, agent_run)
         risk_level = report.risk_level if report is not None else None
+
+        # 5. 保存本轮 Agent 步骤、记忆摘要和报告关联，便于后台追踪。
         trace = AgentTraceService(self.db).save_run(
             user=user,
             session=session,
@@ -78,6 +93,8 @@ class MindBridgeAgentHarness:
             agent_run=agent_run,
             report_id=report.id if report is not None else None,
         )
+
+        # 工具调度与主流程分离；此处只制定计划，dispatch_tools 稍后执行。
         tool_plan = AgentToolPlan(report_id=report.id if report is not None else None, risk_level=risk_level)
         return AgentHarnessOutcome(
             session=session,
@@ -95,29 +112,38 @@ class MindBridgeAgentHarness:
         )
 
     def save_assistant_message(self, user: UserAccount, session: ChatSession, content: str) -> None:
+        """在流式回复全部生成后，将完整的助手消息保存。"""
         self.save_message(user, session, MessageRole.ASSISTANT, content)
 
     async def dispatch_tools(self, tool_plan: AgentToolPlan) -> list[str]:
+        """根据报告计划异步派发后续工具，无报告时直接跳过。"""
         if tool_plan.report_id is None:
             return []
         if self.settings.tool_queue_enabled:
+            # 启用队列时只入队，由后台 worker 实际执行，避免阻塞当前请求。
             ToolQueueService(self.db, self.settings).enqueue_report(tool_plan.report_id, tool_plan.risk_level)
             return ["queued"]
+        # 未启用队列时，在当前流程中直接调用 MCP 工具。
         return await MindBridgeMcpToolClient(self.settings).handle_report(tool_plan.report_id, tool_plan.risk_level)
 
     def save_message(self, user: UserAccount, session: ChatSession, role: MessageRole, content: str) -> None:
+        """将消息写入持久化数据库，并更新 Redis 短期记忆。"""
         self.db.add(ChatMessage(user_id=user.id, session_id=session.id, role=role.value, content=content))
+        # touch 更新会话时间，使会话列表可按最近活跃时间排序。
         session.touch()
         self.db.add(session)
         self.db.commit()
         self.memory.append(session.public_id, role.value, content)
 
     def _resolve_session(self, user: UserAccount, public_id: str | None, text: str) -> ChatSession:
+        """验证并返回已有会话，或为首条消息创建新会话。"""
         if public_id:
+            # 同时校验 user_id，防止用户通过猜测 public_id 访问他人会话。
             session = self.db.query(ChatSession).filter(ChatSession.public_id == public_id, ChatSession.user_id == user.id).first()
             if session is None:
                 raise ValueError("Session not found")
             return session
+        # 新会话使用随机公开 ID，并截取首条消息的前 36 个字符作为标题。
         session = ChatSession(public_id=uuid.uuid4().hex, user_id=user.id, title=text[:36])
         self.db.add(session)
         self.db.commit()
@@ -125,8 +151,10 @@ class MindBridgeAgentHarness:
         return session
 
     def _create_report(self, user: UserAccount, session: ChatSession, text: str, agent_run) -> PsychologicalReport | None:
+        """根据 Agent 的评估结果按需创建心理报告。"""
         if not agent_run.requires_report or agent_run.assessment is None:
             return None
+        # 报告保存内部评估数据，这些字段不应直接暴露在学生回复中。
         report = PsychologicalReport(
             user_id=user.id,
             session_id=session.id,

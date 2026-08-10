@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SearchResult:
+    """统一表示一条向量或关键词检索结果。"""
+
     chunk_id: int | None
     source: str
     content: str
@@ -28,22 +30,29 @@ class SearchResult:
 
 @dataclass
 class RetrievalCandidate:
+    """聚合同一知识块在向量检索和 BM25 检索中的分数。"""
+
     result: SearchResult
     vector_score: float = 0.0
     bm25_score: float = 0.0
 
 
 class KnowledgeService:
+    """管理 RAG 知识入库、向量索引和混合检索的核心服务。"""
+
     def __init__(self, db: Session, settings: Settings):
         self.db = db
         self.settings = settings
         self.vector_store = ChromaKnowledgeStore(settings)
 
     def count(self) -> int:
+        """返回关系数据库中的知识切块总数。"""
         return self.db.query(KnowledgeChunk).count()
 
     def ensure_source(self, source: str, content: str) -> int:
+        """仅当文档切块发生变化时重新入库，避免应用启动时反复建索引。"""
         chunks = chunk_text(content, self.settings.knowledge_chunk_size, self.settings.knowledge_chunk_overlap)
+        # 按 source_index 恢复原文顺序，才能与新切块做精确比较。
         existing = [
             chunk.content
             for chunk in self.db.query(KnowledgeChunk)
@@ -56,8 +65,10 @@ class KnowledgeService:
         return self.ingest(source, content)
 
     def status(self) -> dict:
+        """汇总知识库数量、检索策略、Chroma 状态和关键配置。"""
         vector_chunks = None
         vector_error = getattr(self.vector_store, "error", "")
+        # 向量库计数失败时状态接口仍可返回，错误以文本字段暴露给管理端。
         if self.vector_store.can_embed:
             try:
                 vector_chunks = self.vector_store.count()
@@ -87,6 +98,7 @@ class KnowledgeService:
         }
 
     def rebuild_vector_index(self) -> int:
+        """以关系数据库中的所有知识块为准，全量同步 Chroma 向量索引。"""
         if not self.vector_store.can_embed:
             raise RuntimeError(getattr(self.vector_store, "error", "") or "Chroma 向量库不可用")
         rows = self.db.query(KnowledgeChunk).order_by(KnowledgeChunk.source.asc(), KnowledgeChunk.source_index.asc()).all()
@@ -95,6 +107,7 @@ class KnowledgeService:
         return len(rows)
 
     def backup_vector_index(self) -> str:
+        """为 Chroma 持久化目录创建一份快照并返回路径。"""
         if not self.vector_store.can_embed:
             raise RuntimeError(getattr(self.vector_store, "error", "") or "Chroma 向量库不可用")
         snapshot = self.vector_store.snapshot()
@@ -103,7 +116,9 @@ class KnowledgeService:
         return snapshot
 
     def ingest(self, source: str, content: str) -> int:
+        """用一份新文档替换同名来源的旧切块，并按需更新向量索引。"""
         chunks = chunk_text(content, self.settings.knowledge_chunk_size, self.settings.knowledge_chunk_overlap)
+        # 先清理同来源的 Chroma 和数据库记录，保证更新后不留旧版本。
         self._delete_vector_source(source)
         self.db.query(KnowledgeChunk).filter(KnowledgeChunk.source == source).delete()
         rows = []
@@ -111,12 +126,14 @@ class KnowledgeService:
             row = KnowledgeChunk(source=source, source_index=index, content=chunk)
             self.db.add(row)
             rows.append(row)
+        # flush 先获取数据库生成的 chunk.id，Chroma 需要该 ID 做两端关联。
         self.db.flush()
         self._index_vector_chunks(rows)
         self.db.commit()
         return len(chunks)
 
     def ingest_file(self, filename: str, data: bytes) -> int:
+        """从上传文件提取文本：PDF 逐页解析，其他文件按 UTF-8 读取。"""
         lower = filename.lower()
         if lower.endswith(".pdf"):
             text = extract_pdf(data)
@@ -125,11 +142,12 @@ class KnowledgeService:
         return self.ingest(filename, text)
 
     def retrieve(self, query: str, top_k: int | None = None) -> list[SearchResult]:
+        """同时召回向量和 BM25 候选，融合重排后返回最相关的 top_k 条。"""
         top_k = top_k or self.settings.knowledge_top_k
+        # 先多召回一些候选，再重排压缩到 top_k，可减少单一检索方式的漏召回。
         candidate_k = self._candidate_k(top_k)
         chunks = self.db.query(KnowledgeChunk).all()
-        # Primary retrieval now uses hybrid recall: semantic vector candidates
-        # plus BM25 keyword candidates, followed by deterministic local rerank.
+        # 主检索使用混合召回：向量负责语义相似，BM25 负责关键词精确匹配，最后本地确定性重排。
         vector_results = self._retrieve_vector(query, candidate_k)
         bm25_results = self._retrieve_bm25(query, candidate_k, chunks)
         ranked = self._fuse_and_rerank(query, vector_results, bm25_results, top_k)
@@ -138,6 +156,7 @@ class KnowledgeService:
         return []
 
     def _retrieve_bm25(self, query: str, top_k: int, chunks: list[KnowledgeChunk] | None = None) -> list[SearchResult]:
+        """根据查询词频、文档频率和文档长度计算 BM25 排名。"""
         chunks = chunks if chunks is not None else self.db.query(KnowledgeChunk).all()
         scores = bm25_scores(query, chunks)
         ranked = [
@@ -155,12 +174,15 @@ class KnowledgeService:
         bm25_results: list[SearchResult],
         top_k: int,
     ) -> list[SearchResult]:
+        """对两路候选去重、归一化、加权融合，再进行本地重排。"""
         candidates: dict[Hashable, RetrievalCandidate] = {}
+        # 两类检索分数的尺度不同，必须先分别归一化到 0～1 再融合。
         vector_scores = {result_key(item): item.score for item in vector_results if item.score > 0}
         bm25_scores_by_key = {result_key(item): item.score for item in bm25_results if item.score > 0}
         normalized_vector = normalize_scores(vector_scores)
         normalized_bm25 = normalize_scores(bm25_scores_by_key)
 
+        # 以知识块 ID 为主键合并两路结果，同一块只保留一个候选。
         for item in [*vector_results, *bm25_results]:
             key = result_key(item)
             candidate = candidates.get(key)
@@ -173,6 +195,7 @@ class KnowledgeService:
         if not candidates:
             return []
 
+        # 向量结果为空时自动将向量权重置零，使系统退化为纯 BM25 仍可工作。
         vector_weight = max(0.0, self.settings.knowledge_hybrid_vector_weight) if vector_results else 0.0
         bm25_weight = max(0.0, self.settings.knowledge_hybrid_bm25_weight)
         if vector_weight == 0.0 and bm25_weight == 0.0:
@@ -192,6 +215,7 @@ class KnowledgeService:
         return self._rerank(query, fused, top_k)
 
     def _rerank(self, query: str, candidates: list[SearchResult], top_k: int) -> list[SearchResult]:
+        """用词法相似度、查询词覆盖率和短语命中对候选做二次排序。"""
         if not self.settings.knowledge_rerank_enabled:
             return candidates[:top_k]
         reranked = [
@@ -202,12 +226,15 @@ class KnowledgeService:
         return reranked[:top_k]
 
     def _candidate_k(self, top_k: int) -> int:
+        # 候选数不得小于最终要返回的数量。
         return max(top_k, self.settings.knowledge_candidate_k)
 
     def _retrieve_vector(self, query: str, top_k: int) -> list[SearchResult]:
+        """将查询转为 embedding，在 Chroma 中按余弦距离召回语义相似块。"""
         if not self.vector_store.can_embed:
             return []
         try:
+            # 检索前先确保 Chroma 与关系数据库中的块数和 ID 一致。
             self._ensure_vector_index()
             query_embedding = self.vector_store.embed_texts([query])[0]
             hits = self.vector_store.query(query_embedding, top_k)
@@ -215,6 +242,7 @@ class KnowledgeService:
             self._handle_vector_error("retrieve", exc)
             return []
         results = []
+        # 优先回源数据库取最新来源和内容，Chroma 中的文本只作为回退。
         for hit in hits:
             chunk = self.db.get(KnowledgeChunk, hit.chunk_id) if hit.chunk_id is not None else None
             results.append(
@@ -228,6 +256,7 @@ class KnowledgeService:
         return results
 
     def _ensure_vector_index(self) -> None:
+        """检查 Chroma 的数量、块 ID 和 embedding 缓存，不一致时自动全量同步。"""
         rows = self.db.query(KnowledgeChunk).order_by(KnowledgeChunk.source.asc(), KnowledgeChunk.source_index.asc()).all()
         if not rows:
             return
@@ -241,6 +270,7 @@ class KnowledgeService:
         self.db.commit()
 
     def _delete_vector_source(self, source: str) -> None:
+        """在更新某个文档前，删除 Chroma 中属于该来源的旧向量。"""
         if not self.vector_store.can_embed:
             return
         try:
@@ -249,10 +279,12 @@ class KnowledgeService:
             self._handle_vector_error("delete_source", exc)
 
     def _index_vector_chunks(self, chunks: list[KnowledgeChunk]) -> None:
+        """为新增知识块生成向量，同时写入数据库缓存和 Chroma。"""
         if not chunks or not self.vector_store.can_embed:
             return
         try:
             embeddings = self._embeddings_for_chunks(chunks)
+            # embedding_json 避免后续重建 Chroma 时再次调用外部 embedding 接口。
             for chunk, embedding in zip(chunks, embeddings):
                 chunk.embedding_json = json.dumps(embedding, separators=(",", ":"))
             self.vector_store.upsert_chunks(chunks, embeddings)
@@ -260,6 +292,7 @@ class KnowledgeService:
             self._handle_vector_error("index", exc)
 
     def _sync_vector_chunks(self, chunks: list[KnowledgeChunk]) -> None:
+        """全量同步知识块与 Chroma，并清理 Chroma 中已不存在的旧 ID。"""
         if not chunks or not self.vector_store.can_embed:
             return
         try:
@@ -271,6 +304,7 @@ class KnowledgeService:
             self._handle_vector_error("sync", exc)
 
     def _embeddings_for_chunks(self, chunks: list[KnowledgeChunk]) -> list[list[float]]:
+        """优先复用 embedding_json，只为缺失向量的知识块请求新 embedding。"""
         embeddings: list[list[float] | None] = []
         missing_indexes = []
         missing_texts = []
@@ -280,6 +314,7 @@ class KnowledgeService:
             if embedding is None:
                 missing_indexes.append(index)
                 missing_texts.append(chunk.content)
+        # 批量提交缺失文本，减少 embedding API 请求次数。
         if missing_texts:
             new_embeddings = self.vector_store.embed_texts(missing_texts)
             for index, embedding in zip(missing_indexes, new_embeddings):
@@ -290,6 +325,7 @@ class KnowledgeService:
         return resolved
 
     def _handle_vector_error(self, action: str, exc: Exception) -> None:
+        """根据 knowledge_vector_required 决定向量错误是终止请求还是回退 BM25。"""
         if self.settings.knowledge_vector_required:
             raise exc
         logger.warning(
@@ -301,6 +337,7 @@ class KnowledgeService:
         )
 
     def _expand_best(self, ranked: list[SearchResult], top_k: int) -> list[SearchResult]:
+        """展开排名第一的知识块，再用其他候选补足 top_k。"""
         if not ranked:
             return []
         best = ranked[0]
@@ -312,6 +349,7 @@ class KnowledgeService:
         return results
 
     def _expand(self, result: SearchResult) -> SearchResult:
+        """合并最优块在同文档中的前一块和后一块，补全被切断的语义。"""
         if result.chunk_id is None:
             return result
         chunk = self.db.get(KnowledgeChunk, result.chunk_id)
@@ -329,11 +367,13 @@ class KnowledgeService:
 
 
 def chunk_text(content: str, size: int, overlap: int) -> list[str]:
+    """先压缩连续空白，再按固定字符数和重叠长度切分文档。"""
     text = re.sub(r"\s+", " ", content or "").strip()
     if not text:
         return []
     chunks = []
     start = 0
+    # 每次只前进 size-overlap，使相邻块保留上下文重叠。
     step = max(1, size - overlap)
     while start < len(text):
         chunks.append(text[start:start + size])
@@ -342,10 +382,12 @@ def chunk_text(content: str, size: int, overlap: int) -> list[str]:
 
 
 def hybrid_score(query: str, content: str) -> float:
+    """结合 token 余弦相似度和完整关键短语命中率的本地词法分数。"""
     return token_cosine(query, content) * 0.75 + keyword_score(query, content) * 0.25
 
 
 def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
+    """为所有知识块计算 BM25 分数，返回 chunk_id 到分数的映射。"""
     query_terms = counts(tokenize(query))
     if not query_terms or not chunks:
         return {}
@@ -364,6 +406,7 @@ def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
     if total_docs == 0:
         return {}
     average_length = sum(length for _, _, length in documents) / total_docs or 1.0
+    # k1 控制词频饱和速度，b 控制文档长度归一化强度。
     k1 = 1.5
     b = 0.75
     scores: dict[int, float] = {}
@@ -376,6 +419,7 @@ def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
             if term_frequency == 0:
                 continue
             doc_frequency = doc_freqs.get(term, 0)
+            # 在越少文档中出现的词区分度越高，IDF 权重也越大。
             idf = math.log(1.0 + (total_docs - doc_frequency + 0.5) / (doc_frequency + 0.5))
             query_boost = 1.0 + math.log(query_frequency)
             score += idf * query_boost * (term_frequency * (k1 + 1.0)) / (term_frequency + length_norm)
@@ -385,6 +429,7 @@ def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
 
 
 def rerank_score(query: str, content: str, base_score: float) -> float:
+    """将原始融合分数与本地词法特征组合成最终重排分数。"""
     lexical = hybrid_score(query, content)
     coverage = query_token_coverage(query, content)
     phrase = phrase_score(query, content)
@@ -392,6 +437,7 @@ def rerank_score(query: str, content: str, base_score: float) -> float:
 
 
 def query_token_coverage(query: str, content: str) -> float:
+    """计算查询中有多少不同 token 也出现在候选内容中。"""
     query_tokens = set(tokenize(query))
     if not query_tokens:
         return 0.0
@@ -400,6 +446,7 @@ def query_token_coverage(query: str, content: str) -> float:
 
 
 def phrase_score(query: str, content: str) -> float:
+    """优先奖励完整查询短语命中，未命中时退回关键词分数。"""
     normalized_query = compact_text(query)
     if not normalized_query:
         return 0.0
@@ -410,10 +457,12 @@ def phrase_score(query: str, content: str) -> float:
 
 
 def compact_text(text: str) -> str:
+    """统一转小写并去除空白，用于忽略排版差异的短语匹配。"""
     return re.sub(r"\s+", "", text.lower())
 
 
 def normalize_scores(scores: dict[Hashable, float]) -> dict[Hashable, float]:
+    """使用 min-max 归一化将正分缩放到 0～1，便于融合不同检索分数。"""
     positives = [score for score in scores.values() if score > 0]
     if not positives:
         return {key: 0.0 for key in scores}
@@ -428,14 +477,17 @@ def normalize_scores(scores: dict[Hashable, float]) -> dict[Hashable, float]:
 
 
 def result_key(result: SearchResult) -> Hashable:
+    """生成检索结果去重键：优先用块 ID，无 ID 时用来源和内容。"""
     return result.chunk_id if result.chunk_id is not None else (result.source, result.content)
 
 
 def replace_score(result: SearchResult, score: float) -> SearchResult:
+    """保留检索结果内容并返回一个替换分数后的新对象。"""
     return SearchResult(result.chunk_id, result.source, result.content, score)
 
 
 def parse_embedding(raw: str | None) -> list[float] | None:
+    """安全解析数据库中的 embedding JSON，格式不合法时返回 None 以触发重算。"""
     if not raw:
         return None
     try:
@@ -450,14 +502,17 @@ def parse_embedding(raw: str | None) -> list[float] | None:
 
 
 def tokenize(text: str) -> list[str]:
+    """为 BM25 和词法评分生成英文单词、数字、中文单字及中文二元词。"""
     words = re.findall(r"[a-zA-Z0-9_]+|[\u4e00-\u9fff]", text.lower())
     grams = words[:]
     compact = "".join(ch for ch in text.lower() if "\u4e00" <= ch <= "\u9fff")
+    # 中文没有天然空格，补充相邻两字组合可提高“考试”“焦虑”等词的匹配能力。
     grams.extend(compact[i:i + 2] for i in range(max(0, len(compact) - 1)))
     return [item for item in grams if item.strip()]
 
 
 def token_cosine(left: str, right: str) -> float:
+    """将 token 频次视为向量，计算两段文本的余弦相似度。"""
     left_counts = counts(tokenize(left))
     right_counts = counts(tokenize(right))
     if not left_counts or not right_counts:
@@ -469,6 +524,7 @@ def token_cosine(left: str, right: str) -> float:
 
 
 def keyword_score(query: str, content: str) -> float:
+    """计算查询中长度至少为 2 的短语在内容中的命中比例。"""
     terms = [term for term in re.split(r"[\s，。！？、；：,.!?;:]+", query.lower()) if len(term) >= 2]
     if not terms:
         return 0.0
@@ -478,6 +534,7 @@ def keyword_score(query: str, content: str) -> float:
 
 
 def counts(values: list[str]) -> dict[str, int]:
+    """将 token 列表统计为 token-to-frequency 词频字典。"""
     result: dict[str, int] = {}
     for value in values:
         result[value] = result.get(value, 0) + 1
@@ -485,6 +542,7 @@ def counts(values: list[str]) -> dict[str, int]:
 
 
 def extract_pdf(data: bytes) -> str:
+    """从 PDF 字节中逐页提取文本并合并为一份知识文档。"""
     from io import BytesIO
 
     reader = PdfReader(BytesIO(data))

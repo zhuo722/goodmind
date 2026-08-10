@@ -11,8 +11,11 @@ from app.schemas.dtos import AiMessage
 
 
 class PromptTemplates:
+    """集中管理发给大模型的提示词，避免业务层到处拼接文本。"""
+
     @staticmethod
     def intent_prompt(history: list[AiMessage], user_input: str) -> list[AiMessage]:
+        # system 消息规定模型任务和输出范围，user 消息携带对话上下文。
         return [
             AiMessage(role="system", content=(
                 "你是一个用户意图分类器，只做意图识别，不回答问题。"
@@ -24,6 +27,7 @@ class PromptTemplates:
 
     @staticmethod
     def psychology_prompt(history: list[AiMessage], user_input: str) -> list[AiMessage]:
+        # 要求严格 JSON，便于后续代码稳定地解析情绪和风险结果。
         return [
             AiMessage(role="system", content=(
                 "你负责分析校园心理健康消息。只返回严格 JSON："
@@ -35,6 +39,7 @@ class PromptTemplates:
 
     @staticmethod
     def answer_system_prompt(intent: IntentType, risk: RiskLevel, context: str, display_name: str, skill_context: str = "") -> AiMessage:
+        # 普通闲聊不注入心理评估语气，避免对日常问题过度分析。
         if intent == IntentType.CHAT:
             content = (
                 "你是 MindBridge，一个面向学生的日常陪伴与校园生活助手。"
@@ -45,6 +50,7 @@ class PromptTemplates:
             return AiMessage(role="system", content=content)
         crisis_rule = ""
         if risk == RiskLevel.HIGH:
+            # 高风险时额外约束回复方式，但不把内部风险标签暴露给学生。
             crisis_rule = (
                 "\n高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
                 "学校辅导员/心理中心或当地紧急救助；不提供任何危险操作细节。"
@@ -60,10 +66,13 @@ class PromptTemplates:
 
 
 class AiClient:
+    """统一封装 Ollama、OpenAI 兼容接口和本地 mock 三种模型后端。"""
+
     def __init__(self, settings: Settings):
         self.settings = settings
 
     def complete(self, messages: list[AiMessage]) -> str:
+        """发起非流式请求，等待模型生成完整文本后一次返回。"""
         provider = self.settings.ai_provider.lower()
         if provider == "ollama":
             return self._ollama(messages, stream=False)
@@ -72,6 +81,7 @@ class AiClient:
         return self._mock(messages)
 
     async def stream(self, messages: list[AiMessage]):
+        """按配置选择模型后端，并将生成的文本片段逐个向上层交付。"""
         provider = self.settings.ai_provider.lower()
         if provider == "ollama":
             async for token in self._ollama_stream(messages):
@@ -81,11 +91,13 @@ class AiClient:
             async for token in self._openai_stream(messages):
                 yield token
             return
+        # mock 模式没有真实网络流，将完整文本切块来模拟流式输出。
         text = self._mock(messages)
         for chunk in split_text(text, 12):
             yield chunk
 
     def _ollama(self, messages: list[AiMessage], stream: bool) -> str:
+        # Ollama /api/chat 接口使用 messages 传递多轮对话。
         payload = {
             "model": self.settings.ollama_model,
             "messages": [m.model_dump() for m in messages],
@@ -106,6 +118,7 @@ class AiClient:
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream("POST", f"{self.settings.ollama_base_url}/api/chat", json=payload) as response:
                 response.raise_for_status()
+                # Ollama 每行返回一个 JSON 对象，content 是本次新增的文本片段。
                 async for line in response.aiter_lines():
                     if not line:
                         continue
@@ -115,6 +128,7 @@ class AiClient:
                         yield token
 
     def _openai(self, messages: list[AiMessage], stream: bool) -> str:
+        # 这里调用 OpenAI Chat Completions 兼容接口，密钥放在 Bearer 请求头中。
         headers = {"Authorization": f"Bearer {self.settings.openai_api_key}"}
         payload = {
             "model": self.settings.openai_model,
@@ -139,6 +153,7 @@ class AiClient:
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream("POST", f"{self.settings.openai_base_url}/chat/completions", headers=headers, json=payload) as response:
                 response.raise_for_status()
+                # OpenAI 流式响应采用 SSE：普通行以 data: 开头，[DONE] 表示结束。
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue
@@ -146,11 +161,14 @@ class AiClient:
                     if raw == "[DONE]":
                         break
                     data = json.loads(raw)
+                    # delta.content 只包含这一帧新生成的文本，由上层负责拼接。
                     token = data["choices"][0].get("delta", {}).get("content", "")
                     if token:
                         yield token
 
     def _mock(self, messages: list[AiMessage]) -> str:
+        """不调用外部模型的确定性回退，主要用于本地开发和回归测试。"""
+        # 取最后一条用户消息做关键词判断，同时用 system 提示词识别当前任务。
         last = next((m.content for m in reversed(messages) if m.role == "user"), "")
         system = " ".join(m.content for m in messages if m.role == "system")
         if "严格 JSON" in system:
@@ -179,16 +197,19 @@ class AiClient:
 
 
 def format_history(history: list[AiMessage]) -> str:
+    """将最近 20 条对话转成提示词文本，避免历史过长。"""
     if not history:
         return "无"
     return "\n".join(f"{m.role}: {m.content}" for m in history[-20:])
 
 
+# mock 模式下的中英文关键词表；它们只用于本地模拟，不是临床诊断规则。
 HIGH_RISK_WORDS = ["自杀", "自残", "不想活", "结束生命", "伤害自己", "轻生", "suicide", "kill myself", "self harm"]
 CONSULT_WORDS = ["焦虑", "抑郁", "压力", "失眠", "难过", "崩溃", "痛苦", "无助", "心理", "咨询", "anxious", "depress", "stress"]
 
 
 def has_high_risk_signal(text: str) -> bool:
+    # 英文转小写后再匹配，中文内容不受影响。
     normalized = text.lower()
     return any(word in normalized for word in HIGH_RISK_WORDS)
 
@@ -199,5 +220,6 @@ def has_consult_signal(text: str) -> bool:
 
 
 def split_text(text: str, size: int) -> Iterable[str]:
+    """按固定字符数切分文本，用于在 mock 模式中模拟 token 流。"""
     for index in range(0, len(text), size):
         yield text[index:index + size]

@@ -24,12 +24,14 @@ from app.services.agent_models import AgentModelRegistry
 from app.services.ai import AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
 from app.services.assessment import PsychologicalAssessmentService
 
+# 这些类型只服务于静态检查，运行时延迟导入可避免循环依赖。
 if TYPE_CHECKING:
     from app.models.entities import ChatSession, UserAccount
     from app.services.knowledge import KnowledgeService, SearchResult
     from app.services.memory import RedisShortTermMemoryStore
 
 
+# 普通学习、编程和校园任务关键词，用于优先排除过度心理化的意图识别。
 GENERAL_TASK_WORDS = [
     "java", "python", "javascript", "代码", "编程", "程序", "算法", "数据库", "spring", "maven",
     "前端", "后端", "项目", "接口", "bug", "报错", "作业", "论文", "翻译", "总结", "解释",
@@ -39,6 +41,8 @@ GENERAL_TASK_WORDS = [
 
 @dataclass
 class AgentRuntimeServices:
+    """汇总自治 Agent 执行一轮任务时共享的业务依赖。"""
+
     db: Session
     settings: Settings
     user: UserAccount
@@ -51,7 +55,10 @@ class AgentRuntimeServices:
 
 
 class AgentPrivateMemory:
-    """Per-agent memory facade backed by isolated Redis keys."""
+    """基于隔离 Redis 键的 Agent 私有记忆门面。
+
+    同一会话中的不同 Agent 使用不同键，不会直接读取彼此的内部推理记录。
+    """
 
     def __init__(self, settings: Settings):
         from app.services.memory import RedisShortTermMemoryStore
@@ -59,6 +66,7 @@ class AgentPrivateMemory:
         self.store = RedisShortTermMemoryStore(settings)
 
     def load(self, agent_name: str, session_public_id: str) -> list[AiMessage]:
+        # 用 Agent 名和会话 ID 组成隔离键，再复用统一的短期记忆存储。
         return self.store.load_recent(self._key(agent_name, session_public_id))
 
     def append(self, agent_name: str, session_public_id: str, content: str) -> None:
@@ -69,6 +77,8 @@ class AgentPrivateMemory:
 
 
 class BaseAutonomousAgent:
+    """所有自治 Agent 的基类，统一提供模型、私有记忆和产物构造能力。"""
+
     profile: AgentProfile
 
     def __init__(self, services: AgentRuntimeServices):
@@ -79,6 +89,7 @@ class BaseAutonomousAgent:
         return self.profile.name
 
     def client(self) -> AiClient:
+        # 根据 Agent 名称选择其专属的模型配置，不要求所有 Agent 共用同一模型。
         return self.services.model_registry.client_for(self.name)
 
     def private_memory(self) -> list[AiMessage]:
@@ -95,6 +106,7 @@ class BaseAutonomousAgent:
         confidence: float = 1.0,
         metadata: dict[str, Any] | None = None,
     ) -> AgentArtifact:
+        """为 Agent 产出的结构化结果生成唯一 ID，并关联来源任务。"""
         return AgentArtifact(
             id=f"{self.name}:{kind}:{uuid.uuid4().hex[:10]}",
             owner=self.name,
@@ -107,6 +119,9 @@ class BaseAutonomousAgent:
 
 
 class UnderstandingAgent(BaseAutonomousAgent):
+    """理解用户当前输入，生成意图和主题产物，但不负责回复或风险处置。"""
+
+    # profile 声明 Agent 能力、提示词、记忆策略、模型配置和工具权限。
     profile = AgentProfile(
         name="UnderstandingAgent",
         capabilities=frozenset({AgentCapability.UNDERSTANDING}),
@@ -120,6 +135,8 @@ class UnderstandingAgent(BaseAutonomousAgent):
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
+        """判断当前开放任务是否需要意图理解能力。"""
+        # 黑板已有意图时不重复产出，保证一轮内产物稳定。
         if board.latest_artifact("intent"):
             return AgentDecision(False, reason="intent artifact already exists")
         if self._is_directed(task, board):
@@ -127,7 +144,9 @@ class UnderstandingAgent(BaseAutonomousAgent):
         return AgentDecision(False, reason="task does not need understanding")
 
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
+        """分类意图、提取主题，并将结果以产物和广播消息写回黑板。"""
         intent = self._classify(board.model_input or board.user_input, board)
+        # 危机意图由硬规则保底，因此使用更高的置信度。
         confidence = 0.92 if intent == IntentType.RISK else 0.78
         payload = {
             "intent": intent.value,
@@ -156,11 +175,14 @@ class UnderstandingAgent(BaseAutonomousAgent):
         return bool(board.user_input and task.metadata.get("kind") in {"root", "understanding"})
 
     def _classify(self, text: str, board: CollaborationBlackboard) -> IntentType:
+        """按“高风险硬规则→普通任务规则→模型分类→关键词回退”识别意图。"""
         lowered = text.lower()
+        # 明确高风险表达必须抢在模型之前升级，避免模型漏判。
         if has_high_risk_signal(lowered):
             return IntentType.RISK
         if not has_consult_signal(lowered) and any(word in lowered for word in GENERAL_TASK_WORDS):
             return IntentType.CHAT
+        # 将近期私有意图记忆附加到提示词，让分类具有一定连续性。
         try:
             memory_context = "\n".join(item.content for item in self.private_memory()[-6:])
             messages = [
@@ -174,6 +196,7 @@ class UnderstandingAgent(BaseAutonomousAgent):
                 return IntentType.CONSULT
             if "CHAT" in label:
                 return IntentType.CHAT
+        # 模型不可用或输出不规范时，用本地关键词策略保底。
         except Exception:
             pass
         return IntentType.CONSULT if has_consult_signal(lowered) else IntentType.CHAT
@@ -190,6 +213,8 @@ class UnderstandingAgent(BaseAutonomousAgent):
 
 
 class SafetyAgent(BaseAutonomousAgent):
+    """独立评估用户风险，并在最终验收前审查候选回复。"""
+
     profile = AgentProfile(
         name="SafetyAgent",
         capabilities=frozenset({AgentCapability.SAFETY}),
@@ -203,6 +228,7 @@ class SafetyAgent(BaseAutonomousAgent):
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
+        """在需要首次风险评估或最新回复尚未审查时认领任务。"""
         latest_response = board.latest_artifact("response_proposal")
         latest_review = board.latest_artifact("safety_review")
         if latest_response and (latest_review is None or latest_review.metadata.get("responseArtifactId") != latest_response.id):
@@ -215,6 +241,7 @@ class SafetyAgent(BaseAutonomousAgent):
         return AgentDecision(False, reason="no safety work needed")
 
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
+        # 同一 Agent 具有两种工作模式：先评估用户风险，候选回复出现后转为安全审查。
         response = board.latest_artifact("response_proposal")
         review = board.latest_artifact("safety_review")
         if response and (review is None or review.metadata.get("responseArtifactId") != response.id):
@@ -222,6 +249,7 @@ class SafetyAgent(BaseAutonomousAgent):
         return self._assess_risk(task, board)
 
     def _assess_risk(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
+        """结合当前脱敏输入和上下文生成结构化心理风险评估。"""
         assessment = PsychologicalAssessmentService(self.client()).assess(board.model_input or board.user_input, _context_history(board))
         payload = {
             "risk": assessment.risk.value,
@@ -233,6 +261,7 @@ class SafetyAgent(BaseAutonomousAgent):
             "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
         }
         events: tuple[AgentEvent, ...] = ()
+        # HIGH 结果额外发布 SAFETY_OVERRIDE，使后续汇总无条件按最高风险处理。
         if assessment.risk == RiskLevel.HIGH:
             events = (
                 AgentEvent(
@@ -260,11 +289,14 @@ class SafetyAgent(BaseAutonomousAgent):
         )
 
     def _review_response(self, task: AgentTask, board: CollaborationBlackboard, response: AgentArtifact) -> AgentTurnResult:
+        """审查候选回复是否满足当前风险级别对应的安全约束。"""
         risk = _risk_level(board)
+        # response_proposal 保存的是将交给大模型的消息列表，先合并后检查安全指引。
         messages = response.payload.get("messages", [])
         combined = "\n".join(getattr(message, "content", str(message)) for message in messages)
         approved = True
         reason = "response proposal satisfies current safety constraints"
+        # 高风险回复必须包含即时安全关注或求助指引，否则拒绝验收。
         if risk == RiskLevel.HIGH and not any(word in combined for word in ["高风险处理规则", "当前安全", "可信任的人", "紧急"]):
             approved = False
             reason = "high-risk response proposal lacks immediate safety guidance"
@@ -278,6 +310,7 @@ class SafetyAgent(BaseAutonomousAgent):
         kind = "safety_review" if approved else "critique"
         events = ()
         follow_up_tasks = ()
+        # 不通过时同时发布修订事件和高优先级回复任务。
         if not approved:
             events = (
                 AgentEvent(
@@ -308,6 +341,8 @@ class SafetyAgent(BaseAutonomousAgent):
 
 
 class ContextAgent(BaseAutonomousAgent):
+    """收集会话记忆、RAG 知识和 Skill 约束，为支持型回复提供上下文。"""
+
     profile = AgentProfile(
         name="ContextAgent",
         capabilities=frozenset({AgentCapability.CONTEXT}),
@@ -321,6 +356,7 @@ class ContextAgent(BaseAutonomousAgent):
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
+        """心理咨询、风险场景或明确要求上下文时认领任务。"""
         if board.latest_artifact("context"):
             return AgentDecision(False, reason="context artifact already exists")
         risk = _risk_level(board)
@@ -332,9 +368,11 @@ class ContextAgent(BaseAutonomousAgent):
         return AgentDecision(False, reason="context not necessary for current artifacts")
 
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
+        """压缩历史、生成记忆摘要，并按需执行知识检索与 Skill 选择。"""
         from app.services.memory import compact_history_for_prompt
         from app.services.skills import MindBridgeSkillLibrary
 
+        # 历史先按配置压缩，再进一步摘要，避免 prompt 无限增长。
         history = self._load_history()
         compacted_history, deterministic_brief = compact_history_for_prompt(history, self.services.settings, board.model_input)
         memory_brief = self._summarize_memory(history, board.model_input, deterministic_brief)
@@ -345,6 +383,7 @@ class ContextAgent(BaseAutonomousAgent):
         retrieved: list["SearchResult"] = []
         query = ""
         skill_context = ""
+        # 普通低风险聊天不调用心理知识库，防止过度干预并减少开销。
         if intent != IntentType.CHAT or risk != RiskLevel.LOW:
             query = self._rewrite_query(memory_brief, board.model_input)
             retrieved = self.services.knowledge.retrieve(query, self.services.settings.knowledge_top_k)
@@ -373,11 +412,13 @@ class ContextAgent(BaseAutonomousAgent):
         )
 
     def _load_history(self) -> list[AiMessage]:
+        """优先从 Redis 读取短期历史，未命中时回源数据库并回填缓存。"""
         from app.models.entities import ChatMessage
 
         history = self.services.memory.load_recent(self.services.session.public_id)
         if history:
             return history
+        # 数据库按时间倒序取最新 N 条，但交给模型前再恢复为时间正序。
         rows = (
             self.services.db.query(ChatMessage)
             .filter(ChatMessage.session_id == self.services.session.id)
@@ -392,16 +433,19 @@ class ContextAgent(BaseAutonomousAgent):
         return history
 
     def _rewrite_query(self, memory_brief: str, model_input: str) -> str:
+        """结合记忆摘要将当前输入改写为简短的知识库检索词。"""
         try:
             query = self.client().complete([
                 AiMessage(role="system", content=f"{self.profile.system_prompt}\n把学生输入改写成适合检索校园心理知识库的中文查询词，只输出查询词。"),
                 AiMessage(role="user", content=f"记忆摘要：\n{memory_brief}\n\n当前输入：\n{model_input}"),
             ]).strip()
             return (query or model_input)[:60]
+        # 改写模型失败时直接用当前输入，保证 RAG 仍能继续。
         except Exception:
             return model_input[:60]
 
     def _summarize_memory(self, history: list[AiMessage], current_input: str, fallback: str) -> str:
+        """将近期历史压缩为有长度上限的中文记忆要点。"""
         max_chars = max(120, self.services.settings.memory_summary_max_chars)
         if not history:
             return "无相关历史记忆。"
@@ -411,10 +455,12 @@ class ContextAgent(BaseAutonomousAgent):
                 AiMessage(role="user", content=f"当前输入：\n{current_input}\n\n最近历史：\n{history[-12:]}"),
             ]).strip()
             return summary[:max_chars] or fallback
+        # 大模型摘要失败时使用确定性压缩结果，避免上下文链路中断。
         except Exception:
             return fallback or "无相关历史记忆。"
 
     def _bounded_model_history(self, history: list[AiMessage]) -> list[AiMessage]:
+        """截取模型历史上限；若首条是 system 消息则始终保留。"""
         limit = max(2, self.services.settings.chat_history_limit * 2)
         if len(history) <= limit:
             return history
@@ -424,6 +470,8 @@ class ContextAgent(BaseAutonomousAgent):
 
 
 class ResponseAgent(BaseAutonomousAgent):
+    """根据意图、风险和上下文组装候选回复 prompt，不直接决定最终采纳。"""
+
     profile = AgentProfile(
         name="ResponseAgent",
         capabilities=frozenset({AgentCapability.RESPONSE}),
@@ -437,6 +485,8 @@ class ResponseAgent(BaseAutonomousAgent):
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
+        """在前置产物足够或收到修订任务时，决定是否提交回复方案。"""
+        # 已有回复时仅允许带 revisionOf 的安全修订任务再次生成。
         if board.latest_artifact("response_proposal") and "revisionOf" not in task.metadata:
             return AgentDecision(False, reason="response proposal already exists")
         if not board.latest_artifact("intent") or not board.latest_artifact("risk"):
@@ -452,6 +502,7 @@ class ResponseAgent(BaseAutonomousAgent):
         return AgentDecision(False, reason="waiting for context")
 
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
+        """区分普通聊天和心理支持模式，组装交给最终回复模型的消息。"""
         intent = _intent(board)
         risk = _risk_level(board)
         context = board.latest_artifact("context")
@@ -460,8 +511,10 @@ class ResponseAgent(BaseAutonomousAgent):
         memory_brief = context_payload.get("memoryBrief") or "无相关历史记忆。"
         knowledge = context_payload.get("retrievedKnowledge") or []
         skill_context = context_payload.get("skillContext") or ""
+        # 将 RAG 结果整理为带来源的文本证据，供心理支持 prompt 引用。
         knowledge_context = "\n\n".join(f"- [{item.source}] {item.content}" for item in knowledge)
         if intent == IntentType.CHAT and risk == RiskLevel.LOW:
+            # normal_chat 只注入日常助手约束和记忆，不带风险评估语气。
             messages = [
                 PromptTemplates.answer_system_prompt(IntentType.CHAT, RiskLevel.LOW, "", self.services.user.display_name),
                 AiMessage(
@@ -477,6 +530,7 @@ class ResponseAgent(BaseAutonomousAgent):
             ]
             mode = "normal_chat"
         else:
+            # support 模式增加检索知识、Skill 指引以及与风险匹配的安全规则。
             messages = [
                 PromptTemplates.answer_system_prompt(
                     intent if intent != IntentType.CHAT else IntentType.CONSULT,
@@ -506,6 +560,7 @@ class ResponseAgent(BaseAutonomousAgent):
             "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
         }
         self.remember(f"response mode={mode}; intent={intent.value}; risk={risk.value}")
+        # 回复方案产出后主动通知 SafetyAgent 进行独立审查。
         return AgentTurnResult(
             artifacts=(self._artifact("response_proposal", payload, task, 0.86),),
             messages=(
@@ -522,6 +577,8 @@ class ResponseAgent(BaseAutonomousAgent):
 
 
 class CoordinatorAgent(BaseAutonomousAgent):
+    """维护任务板和最终采纳记录，其调度行为由协调器事件循环直接驱动。"""
+
     profile = AgentProfile(
         name="CoordinatorAgent",
         capabilities=frozenset({AgentCapability.COORDINATION}),
@@ -534,12 +591,14 @@ class CoordinatorAgent(BaseAutonomousAgent):
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
+        # CoordinatorAgent 不与工作 Agent 竞争认领任务。
         return AgentDecision(False, reason="CoordinatorAgent is driven by the event loop, not by fixed workflow slots")
 
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
         return AgentTurnResult(close_task=False)
 
     def root_task(self, board: CollaborationBlackboard) -> AgentTask:
+        """创建解决本轮用户输入的根任务，明确高风险信号使其直接升为最高优先级。"""
         return AgentTask(
             id="task:root",
             title="Resolve user turn",
@@ -554,6 +613,7 @@ class CoordinatorAgent(BaseAutonomousAgent):
 
 
 def _intent(board: CollaborationBlackboard) -> IntentType:
+    """从黑板读取规范化意图，无产物时用安全/咨询关键词回退。"""
     artifact = board.latest_artifact("intent")
     if artifact:
         try:
@@ -568,6 +628,7 @@ def _intent(board: CollaborationBlackboard) -> IntentType:
 
 
 def _risk_level(board: CollaborationBlackboard) -> RiskLevel:
+    """汇总全部风险产物取最高级别，SAFETY_OVERRIDE 会无条件升为 HIGH。"""
     highest = RiskLevel.LOW
     order = {RiskLevel.LOW: 1, RiskLevel.MEDIUM: 2, RiskLevel.HIGH: 3}
     for artifact in board.artifacts_by_kind("risk"):
@@ -583,6 +644,7 @@ def _risk_level(board: CollaborationBlackboard) -> RiskLevel:
 
 
 def _context_history(board: CollaborationBlackboard) -> list[AiMessage]:
+    """从上下文产物取得模型历史，缺失时至少保留当前用户输入。"""
     context = board.latest_artifact("context")
     if not context:
         return [AiMessage(role="user", content=board.model_input or board.user_input)]
@@ -590,6 +652,7 @@ def _context_history(board: CollaborationBlackboard) -> list[AiMessage]:
 
 
 def _format_private_memory(items: list[AiMessage]) -> str:
+    """将最近五条 Agent 私有记忆格式化为可注入 prompt 的文本。"""
     if not items:
         return "无"
     return "\n".join(f"- {item.content}" for item in items[-5:])

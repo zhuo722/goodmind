@@ -18,25 +18,30 @@ from app.core.enums import IntentType, RiskLevel
 
 
 class EventDrivenCoordinator:
-    """Claim-based coordinator.
+    """基于任务主动认领的事件驱动协调器。
 
-    This class owns budgets and acceptance policy. It does not encode an agent
-    chain; all worker execution comes from agents claiming open tasks.
+    协调器只管理执行预算、缺失任务和最终结果验收，不在代码中写死 Agent 调用链。
+    具体工作由能力匹配的 Agent 主动认领开放任务后执行。
     """
 
     def __init__(self, registry: AgentRegistry, coordinator_agent: CoordinatorAgent, settings: Settings):
         self.registry = registry
         self.coordinator_agent = coordinator_agent
         self.settings = settings
+        # 三类预算共同防止 Agent 无限循环或单个 Agent 长期占用任务。
         self.max_rounds = int(getattr(settings, "agent_max_rounds", 8))
         self.max_claims_per_round = int(getattr(settings, "agent_max_claims_per_round", 4))
         self.max_claims_per_agent = int(getattr(settings, "agent_max_claims_per_agent", 3))
+        # 候选回复必须达到最低置信度，才能在安全审核通过后被接受。
         self.final_min_confidence = float(getattr(settings, "agent_final_acceptance_min_confidence", 0.6))
 
     def run(self, board: CollaborationBlackboard) -> CollaborationBlackboard:
+        """在轮次和认领预算内推进黑板状态，直到验收回复或预算耗尽。"""
         board = self._ensure_root_task(board)
+        # 跨轮次统计每个 Agent 的认领数，用于执行单 Agent 上限。
         claim_counts: dict[str, int] = defaultdict(int)
         for round_number in range(1, self.max_rounds + 1):
+            # 每轮先记录事件，让后台追踪可重建整个协作过程。
             board = board.append_event(
                 AgentEvent(
                     type=AgentEventType.ROUND_STARTED,
@@ -45,17 +50,21 @@ class EventDrivenCoordinator:
                     metadata={"round": round_number},
                 )
             )
+            # 根据当前产物补齐缺失任务，并在派工前尝试直接验收已有回复。
             board = self._derive_missing_work(board)
             board = self._try_accept_final(board)
             if board.final_artifact_id:
                 return board
+            # Registry 让各 Agent 根据能力和置信度对开放任务做出认领决策。
             candidates = self._claim_candidates(board, claim_counts)
             if not candidates:
+                # 当标准前置条件无法推进时，强制尝试创建回复任务，避免立即僵死。
                 board = self._derive_missing_work(board, force_response=True)
                 candidates = self._claim_candidates(board, claim_counts)
                 if not candidates:
                     break
             for task, candidate in candidates:
+                # 先在黑板中标记认领并写入事件，再调用 Agent 执行。
                 current_task = board.tasks.get(task.id, task)
                 board = board.update_task(current_task.claim(candidate.agent.profile.name)).append_event(
                     AgentEvent(
@@ -66,13 +75,16 @@ class EventDrivenCoordinator:
                         metadata={"confidence": candidate.decision.confidence},
                     )
                 )
+                # Agent 返回的产物、新任务和事件由黑板统一合并。
                 result = candidate.agent.act(current_task, board)
                 board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
                 claim_counts[candidate.agent.profile.name] += 1
+            # 本轮产物可能解锁新任务，因此执行后再派生一次工作并尝试验收。
             board = self._derive_missing_work(board)
             board = self._try_accept_final(board)
             if board.final_artifact_id:
                 return board
+        # 达到最大轮次仍无可接受回复时，保留当前黑板并记录预算耗尽。
         return board.append_event(
             AgentEvent(
                 type=AgentEventType.BUDGET_EXHAUSTED,
@@ -82,6 +94,7 @@ class EventDrivenCoordinator:
         )
 
     def _ensure_root_task(self, board: CollaborationBlackboard) -> CollaborationBlackboard:
+        """当黑板尚无任务时，创建这一轮对话的根任务。"""
         if board.tasks:
             return board
         root = self.coordinator_agent.root_task(board)
@@ -90,6 +103,8 @@ class EventDrivenCoordinator:
         )
 
     def _derive_missing_work(self, board: CollaborationBlackboard, force_response: bool = False) -> CollaborationBlackboard:
+        """根据当前产物和安全状态，按需创建下一步开放任务。"""
+        # 有用户输入时，意图理解和安全评估是两项基础任务。
         board = self._ensure_task_for_missing_artifact(
             board,
             artifact_kind="intent",
@@ -108,6 +123,7 @@ class EventDrivenCoordinator:
             priority=TaskPriority.CRITICAL if _hard_high_risk(board.user_input) else TaskPriority.HIGH,
             condition=board.user_input != "",
         )
+        # 心理咨询、风险意图或中高风险需要检索额外上下文证据。
         intent = _intent_value(board)
         risk = _risk_value(board)
         needs_context = intent in {IntentType.CONSULT, IntentType.RISK} or risk in {RiskLevel.MEDIUM, RiskLevel.HIGH}
@@ -120,6 +136,7 @@ class EventDrivenCoordinator:
             priority=TaskPriority.CRITICAL if risk == RiskLevel.HIGH else TaskPriority.NORMAL,
             condition=needs_context,
         )
+        # 正常情况下，意图和风险必须先产出；需要上下文时还要等待检索。
         has_response = board.latest_artifact("response_proposal") is not None
         can_request_response = force_response or (
             board.latest_artifact("intent") is not None
@@ -135,6 +152,7 @@ class EventDrivenCoordinator:
             priority=TaskPriority.CRITICAL if risk == RiskLevel.HIGH else TaskPriority.HIGH,
             condition=can_request_response and not has_response,
         )
+        # 每个新的候选回复都必须有对应的 SafetyAgent 审核，旧审核不能复用。
         response = board.latest_artifact("response_proposal")
         review = board.latest_artifact("safety_review")
         critique = board.latest_artifact("critique")
@@ -151,6 +169,7 @@ class EventDrivenCoordinator:
                     metadata={"kind": "safety_review", "responseArtifactId": response.id},
                 ),
             )
+        # 审核不通过时创建高优先级修订任务，并记录它针对的原回复。
         if critique and critique.payload.get("approved") is False:
             board = self._ensure_task(
                 board,
@@ -176,6 +195,7 @@ class EventDrivenCoordinator:
         priority: TaskPriority,
         condition: bool,
     ) -> CollaborationBlackboard:
+        """在条件成立且目标产物缺失时，创建指定能力的任务。"""
         if not condition or board.latest_artifact(artifact_kind) is not None:
             return board
         return self._ensure_task(
@@ -192,6 +212,7 @@ class EventDrivenCoordinator:
         )
 
     def _ensure_task(self, board: CollaborationBlackboard, task: AgentTask) -> CollaborationBlackboard:
+        """以任务 ID 去重后写入黑板，并追加任务创建事件。"""
         if task.id in board.tasks:
             return board
         return board.add_task(task).append_event(
@@ -199,6 +220,7 @@ class EventDrivenCoordinator:
         )
 
     def _claim_candidates(self, board: CollaborationBlackboard, claim_counts: dict[str, int]):
+        """从所有开放任务的认领决策中，选出本轮可执行的候选组合。"""
         selected = []
         task_candidates = []
         for task in board.open_tasks():
@@ -206,6 +228,7 @@ class EventDrivenCoordinator:
                 if claim_counts[candidate.agent.profile.name] >= self.max_claims_per_agent:
                     continue
                 task_candidates.append((task, candidate))
+        # 优先级越高、认领置信度越高的候选越先执行，Agent 名用于稳定同分顺序。
         task_candidates.sort(
             key=lambda item: (
                 PRIORITY_ORDER[item[0].priority],
@@ -214,6 +237,7 @@ class EventDrivenCoordinator:
             ),
             reverse=True,
         )
+        # 同一轮中，一个 Agent 最多获得一个任务，同一 Agent/任务组合也不重复。
         seen = set()
         selected_agents = set()
         for task, candidate in task_candidates:
@@ -228,36 +252,42 @@ class EventDrivenCoordinator:
         return selected
 
     def _try_accept_final(self, board: CollaborationBlackboard) -> CollaborationBlackboard:
+        """仅在候选回复、对应安全审核和置信度全部合格时验收最终结果。"""
         if board.final_artifact_id:
             return board
         response = board.latest_artifact("response_proposal")
         review = board.latest_artifact("safety_review")
         if response is None or review is None:
             return board
+        # 审核必须明确对应当前最新回复，且 approved 为真。
         if review.metadata.get("responseArtifactId") != response.id:
             return board
         if not review.payload.get("approved"):
             return board
         if response.confidence < self.final_min_confidence:
             return board
+        # 协调 Agent 记忆验收原因，黑板则标记最终产物 ID。
         reason = "accepted after autonomous response proposal and SafetyAgent approval"
         self.coordinator_agent.remember_acceptance(response.id, reason)
         return board.accept_final(response.id, self.coordinator_agent.name, reason)
 
 
 def _intent_value(board: CollaborationBlackboard) -> IntentType:
+    """从最新意图产物读取规范化枚举，无效值默认按普通聊天处理。"""
     artifact = board.latest_artifact("intent")
     if artifact:
         try:
             return IntentType(str(artifact.payload.get("intent", IntentType.CHAT.value)).upper())
         except ValueError:
             return IntentType.CHAT
+    # 尚无意图产物时，明确高风险关键词可先行将意图升级为 RISK。
     if _hard_high_risk(board.user_input):
         return IntentType.RISK
     return IntentType.CHAT
 
 
 def _risk_value(board: CollaborationBlackboard) -> RiskLevel:
+    """汇总所有风险产物并返回其中最高级别。"""
     order = {RiskLevel.LOW: 1, RiskLevel.MEDIUM: 2, RiskLevel.HIGH: 3}
     highest = RiskLevel.LOW
     for artifact in board.artifacts_by_kind("risk"):
@@ -267,11 +297,13 @@ def _risk_value(board: CollaborationBlackboard) -> RiskLevel:
             risk = RiskLevel.LOW
         if order[risk] > order[highest]:
             highest = risk
+    # 任何安全强制升级事件都拥有最高优先级，直接按 HIGH 处理。
     if any(event.type == AgentEventType.SAFETY_OVERRIDE for event in board.events):
         return RiskLevel.HIGH
     return highest
 
 
 def _hard_high_risk(text: str) -> bool:
+    """用中英文明确危机关键词做快速保底检测。"""
     lowered = (text or "").lower()
     return any(word in lowered for word in ["自杀", "自残", "不想活", "结束生命", "伤害自己", "轻生", "suicide", "kill myself", "self harm"])

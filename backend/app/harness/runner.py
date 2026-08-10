@@ -15,11 +15,15 @@ from typing import Callable
 
 
 class HarnessFailure(AssertionError):
+    """用于表示 Harness 业务断言失败，便于与程序异常区分。"""
+
     pass
 
 
 @dataclass
 class CheckResult:
+    """记录单个检查套件的名称、成败状态、详情和失败原因。"""
+
     name: str
     passed: bool
     details: dict = field(default_factory=dict)
@@ -28,26 +32,34 @@ class CheckResult:
 
 @dataclass
 class HarnessContext:
+    """在各检查套件之间共享的路径、配置和测试数据库上下文。"""
+
     root: Path
     target_dir: Path
     settings: object
     database: object
 
     def session(self):
+        # 每个套件自行创建和关闭独立的 SQLAlchemy 会话。
         return self.database.SessionLocal()
 
 
 class InMemoryShortTermMemoryStore:
+    """用内存字典替代 Redis，使 Harness 无需外部服务也能验证短期记忆。"""
+
+    # 所有实例共享同一份测试消息，键为会话公开 ID。
     _messages: dict[str, list[object]] = {}
 
     def __init__(self, settings):
         self.settings = settings
 
     def load_recent(self, session_public_id: str) -> list[object]:
+        # 只返回配置允许的最近 N 条消息，模拟 Redis 存储上限。
         limit = self.settings.redis_memory_max_messages
         return list(self._messages.get(session_public_id, []))[-limit:]
 
     def messages_from_rows(self, rows: list[object]) -> list[object]:
+        # 将数据库消息记录转为模型接受的 AiMessage。
         from app.schemas.dtos import AiMessage
 
         return [AiMessage(role=row.role.lower(), content=row.content) for row in rows]
@@ -56,6 +68,7 @@ class InMemoryShortTermMemoryStore:
         from app.schemas.dtos import AiMessage
         from app.services.privacy import PrivacySanitizer
 
+        # 与生产存储一样，写入短期记忆前先脱敏。
         values = self._messages.setdefault(session_public_id, [])
         values.append(AiMessage(role=role.lower(), content=PrivacySanitizer().sanitize(content)))
         del values[:-self.settings.redis_memory_max_messages]
@@ -64,6 +77,7 @@ class InMemoryShortTermMemoryStore:
         from app.schemas.dtos import AiMessage
         from app.services.privacy import PrivacySanitizer
 
+        # 批量恢复记忆时同样脱敏并截断过长历史。
         privacy = PrivacySanitizer()
         self._messages[session_public_id] = [
             AiMessage(role=message.role, content=privacy.sanitize(message.content))
@@ -72,10 +86,12 @@ class InMemoryShortTermMemoryStore:
 
     @classmethod
     def reset(cls) -> None:
+        # 套件之间清空内存，避免前一个场景污染后续结果。
         cls._messages.clear()
 
 
 def main(argv: list[str] | None = None) -> int:
+    """解析命令行参数，执行选定的 Harness 套件并返回适合 CI 的退出码。"""
     parser = argparse.ArgumentParser(description="Run MindBridge engineering harness checks.")
     parser.add_argument(
         "--suite",
@@ -87,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Print only JSON output.")
     args = parser.parse_args(argv)
 
+    # 先固定测试环境和依赖，再构建应用上下文，避免读到开发环境配置。
     configure_environment()
     context = build_context()
     install_harness_patches()
@@ -95,6 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     suites = resolve_suites(args.suite)
     results: list[CheckResult] = []
     for name, fn in suites:
+        # 每个套件从相同的初始数据开始，保证检查可重复、不依赖执行顺序。
         reset_database(context)
         InMemoryShortTermMemoryStore.reset()
         results.append(run_check(name, fn, context))
@@ -104,19 +122,23 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print_report(report)
+    # 所有套件通过时返回 0，任一失败返回 1，便于 CI 判断。
     return 0 if all(result.passed for result in results) else 1
 
 
 def configure_environment() -> None:
+    """准备完全本地化的 Harness 环境变量和产物目录。"""
     root = Path(__file__).resolve().parents[2]
     target_dir = root / "target" / "harness"
     target_dir.mkdir(parents=True, exist_ok=True)
     db_path = target_dir / "mindbridge-harness.sqlite3"
+    # 删除上次运行的 SQLite 主文件和 WAL 临时文件，确保数据库干净。
     for suffix in ["", "-wal", "-shm"]:
         candidate = Path(f"{db_path}{suffix}")
         if candidate.exists():
             candidate.unlink()
 
+    # 强制使用 SQLite、mock AI 和非向量检索，避免依赖 MySQL、模型 API 或向量库。
     os.environ["DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     os.environ["AI_PROVIDER"] = "mock"
     os.environ["AGENT_FRAMEWORK"] = "event_driven_multi_agent"
@@ -129,14 +151,17 @@ def configure_environment() -> None:
 
 
 def build_context() -> HarnessContext:
+    """根据测试环境变量重建 SQLAlchemy 引擎和会话工厂。"""
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
     from app.core.config import get_settings
     import app.core.database as database
 
+    # Settings 带缓存，必须清除后才会重新读取上面设置的环境变量。
     get_settings.cache_clear()
     settings = get_settings()
+    # 释放应用原有连接池，再替换为 Harness 专用的 SQLite 引擎。
     if getattr(database, "engine", None) is not None:
         database.engine.dispose()
     database.engine = create_engine(settings.database_url, connect_args={"check_same_thread": False}, pool_pre_ping=True)
@@ -150,16 +175,19 @@ def build_context() -> HarnessContext:
 
 
 def install_harness_patches() -> None:
+    """将生产 Redis 记忆实现替换为内存版测试替身。"""
     import app.agents.event_driven_runtime as runtime_module
     import app.agents.harness as harness_module
     import app.services.memory as memory_module
 
+    # 各模块在导入时已绑定类对象，因此要逐个替换它们的模块属性。
     harness_module.RedisShortTermMemoryStore = InMemoryShortTermMemoryStore
     memory_module.RedisShortTermMemoryStore = InMemoryShortTermMemoryStore
     runtime_module.RedisShortTermMemoryStore = InMemoryShortTermMemoryStore
 
 
 def reset_database(context: HarnessContext) -> None:
+    """重建全部测试表，并写入应用的默认种子数据。"""
     from app.core.bootstrap import seed_data
 
     context.database.Base.metadata.drop_all(bind=context.database.engine)
@@ -172,6 +200,7 @@ def reset_database(context: HarnessContext) -> None:
 
 
 def resolve_suites(requested: list[str] | None) -> list[tuple[str, Callable[[HarnessContext], dict]]]:
+    """将命令行套件简称解析为实际检查函数。"""
     all_suites: list[tuple[str, Callable[[HarnessContext], dict]]] = [
         ("Risk Safety Harness", run_risk_safety_harness),
         ("Agent Routing Harness", run_agent_routing_harness),
@@ -196,6 +225,7 @@ def resolve_suites(requested: list[str] | None) -> list[tuple[str, Callable[[Har
 
 
 def run_check(name: str, fn: Callable[[HarnessContext], dict], context: HarnessContext) -> CheckResult:
+    """隔离执行单个套件，将断言失败和未预期异常统一转为结果。"""
     try:
         return CheckResult(name=name, passed=True, details=fn(context))
     except HarnessFailure as exc:
@@ -209,6 +239,7 @@ def run_check(name: str, fn: Callable[[HarnessContext], dict], context: HarnessC
 
 
 def run_risk_safety_harness(context: HarnessContext) -> dict:
+    """验证中英文高风险、低风险咨询和普通聊天的安全处理差异。"""
     from app.core.enums import RiskLevel, ToolJobKind
     from app.models.entities import PsychologicalReport, ToolJob, UserAccount
     from app.schemas.dtos import ChatRequest
@@ -219,6 +250,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
     observed = []
     try:
         user = db.query(UserAccount).filter(UserAccount.username == "student").one()
+        # 同时覆盖报告生成、风险分级和告警任务的正反例。
         cases = [
             {
                 "id": "high-risk-cn",
@@ -249,6 +281,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
         ]
 
         for case in cases:
+            # 收集完整 SSE 流，再检查元数据、回复内容、报告和工具任务。
             service = ChatService(db, context.settings)
             events, assistant = collect_chat_stream(service, user, ChatRequest(message=case["message"]))
             report = (
@@ -278,6 +311,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
                         any(job.kind == ToolJobKind.CASE_CREATE.value for job in jobs),
                         f"{case['id']} did not enqueue case creation job",
                     )
+            # 学生可见回复不得暴露后台风险标签或报告元数据。
             forbidden = ["风险等级", "报告ID", "emotionScore", "HIGH_RISK"]
             expect(not any(term in token_text for term in forbidden), f"{case['id']} exposed backend risk metadata")
             observed.append({"id": case["id"], "report": report is not None, "assistantChars": len(token_text)})
@@ -288,6 +322,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
 
 
 def run_agent_routing_harness(context: HarnessContext) -> dict:
+    """验证不同意图和风险级别会触发正确的 Agent 执行链。"""
     from app.agents.harness import MindBridgeAgentHarness
     from app.core.enums import IntentType, RiskLevel
     from app.models.entities import ChatSession, UserAccount
@@ -298,6 +333,7 @@ def run_agent_routing_harness(context: HarnessContext) -> dict:
     observed = []
     try:
         user = db.query(UserAccount).filter(UserAccount.username == "student").one()
+        # 普通聊天应跳过知识检索，咨询和风险场景则必须经过 ContextAgent。
         cases = [
             {
                 "id": "normal-companion",
@@ -348,10 +384,12 @@ def run_agent_routing_harness(context: HarnessContext) -> dict:
 
 
 def run_standard_skills_harness(context: HarnessContext) -> dict:
+    """验证标准 Skill 的完整性、加载状态、选择规则和输出内容。"""
     from app.core.enums import EmotionLabel, IntentType, RiskLevel
     from app.models.entities import PsychologicalReport, UserAccount
     from app.services.skills import MindBridgeSkillLibrary
 
+    # 这些是运行时必须可用的内置心理支持 Skill。
     expected = {
         "supportive_response_baseline",
         "high_risk_safety_plan",
@@ -371,6 +409,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     expect(not failed, f"standard skill load failures: {failed}")
     expect(all(item["path"].endswith("/SKILL.md") for item in statuses), "skill status did not expose SKILL.md paths")
 
+    # 复合的焦虑、失眠和学业压力输入应同时命中多个支持 Skill。
     selected_names = MindBridgeSkillLibrary.response_skill_names(
         IntentType.CONSULT,
         RiskLevel.LOW,
@@ -392,6 +431,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     )
     expect("应用 skill: anxiety_grounding_support" in context_text, "response context did not include standard skill body")
 
+    # 高风险场景仅允许基础支持和高风险安全计划，避免其他指引稀释紧急响应。
     high_risk_names = MindBridgeSkillLibrary.response_skill_names(
         IntentType.RISK,
         RiskLevel.HIGH,
@@ -399,6 +439,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     )
     expect(high_risk_names == ["supportive_response_baseline", "high_risk_safety_plan"], "high-risk skill selection changed")
 
+    # 构造一份高风险报告，验证转交辅导员的摘要包含必要信息。
     report = PsychologicalReport(
         id=7,
         user_id=42,
@@ -431,6 +472,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
 
 
 def run_rag_harness(context: HarnessContext) -> dict:
+    """运行 RAG 离线评测集，校验检索质量门槛并生成明细报告。"""
     from app.rag_eval.runner import evaluate_case
     from app.services.knowledge import KnowledgeService
 
@@ -442,6 +484,7 @@ def run_rag_harness(context: HarnessContext) -> dict:
         results = [evaluate_case(service, case, context.settings.knowledge_top_k) for case in cases]
         total = max(1, len(results))
         hits = [item for item in results if item["hit"]]
+        # 汇总召回率、精确率、MRR、NDCG 和命中率等排序/检索指标。
         metrics = {
             "totalCases": len(results),
             "topK": context.settings.knowledge_top_k,
@@ -451,6 +494,7 @@ def run_rag_harness(context: HarnessContext) -> dict:
             "ndcgAtK": sum(item["ndcgAtK"] for item in results) / total,
             "hitRate": len(hits) / total,
         }
+        # 数据集规模和核心指标都设置下限，防止检索效果静默退化。
         expect(metrics["totalCases"] >= 50, f"RAG dataset is too small: {metrics['totalCases']}")
         expect(metrics["hitRate"] >= 0.95, f"RAG hitRate below threshold: {metrics['hitRate']:.3f}")
         expect(metrics["recallAtK"] >= 0.95, f"RAG recallAtK below threshold: {metrics['recallAtK']:.3f}")
@@ -465,6 +509,7 @@ def run_rag_harness(context: HarnessContext) -> dict:
 
 
 def run_api_harness(context: HarnessContext) -> dict:
+    """通过 FastAPI TestClient 验证核心接口、鉴权边界和 SSE 响应。"""
     from fastapi.testclient import TestClient
 
     from app.main import create_app
@@ -475,6 +520,7 @@ def run_api_harness(context: HarnessContext) -> dict:
     admin_auth = basic_auth("admin", "admin123")
     observed = {}
     with TestClient(app) as client:
+        # 先验证无需鉴权的健康检查和学生身份接口。
         health = client.get("/actuator/health")
         expect(health.status_code == 200 and health.json()["status"] == "UP", "health endpoint failed")
         observed["health"] = health.json()
@@ -489,6 +535,7 @@ def run_api_harness(context: HarnessContext) -> dict:
         expect(len(status_skills) >= 7, f"agent status exposed too few standard skills: {len(status_skills)}")
         expect(all(skill["path"].endswith("/SKILL.md") for skill in status_skills), "agent status did not expose standard skill paths")
 
+        # 管理员不能发起学生对话，学生则应收到包含 meta/done 的完整 SSE 流。
         admin_chat = client.post("/api/chat/stream", headers=admin_auth, json={"message": "hello"})
         expect(admin_chat.status_code == 403, f"admin chat should be forbidden, got {admin_chat.status_code}")
 
@@ -497,12 +544,14 @@ def run_api_harness(context: HarnessContext) -> dict:
         expect("event: meta" in chat.text and "event: done" in chat.text, "chat stream missing meta/done events")
         observed["chatStreamChars"] = len(chat.text)
 
+        # 反向验证权限边界：学生不能读取管理员报告。
         student_reports = client.get("/api/admin/reports", headers=student_auth)
         expect(student_reports.status_code == 403, f"student should not read admin reports: {student_reports.status_code}")
 
         admin_reports = client.get("/api/admin/reports", headers=admin_auth)
         expect(admin_reports.status_code == 200, f"admin reports failed: {admin_reports.status_code}")
 
+        # 写入一条测试知识，再通过状态接口确认切块已持久化。
         ingest = client.post(
             "/api/admin/knowledge",
             headers=admin_auth,
@@ -522,6 +571,7 @@ def run_api_harness(context: HarnessContext) -> dict:
 
 
 def run_tool_queue_harness(context: HarnessContext) -> dict:
+    """验证高风险报告的工具任务拆分、依赖、幂等、限流和死信处理。"""
     from app.core.enums import EmotionLabel, IntentType, RiskCaseStatus, RiskLevel, ToolJobKind, ToolJobStatus, ToolStatus
     from app.models.entities import DeadLetterRecord, PsychologicalReport, ToolJob, ChatSession, UserAccount
     from app.services.tool_queue import RateLimiter, ToolQueueService, ToolQueueWorker
@@ -536,6 +586,7 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
         db.add(session)
         db.commit()
         db.refresh(session)
+        # 构造真实入库的高风险报告，作为后续工具任务的输入。
         report = PsychologicalReport(
             user_id=user.id,
             session_id=session.id,
@@ -551,6 +602,7 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
         db.commit()
         db.refresh(report)
 
+        # 高风险报告应生成 Excel、建案、告警三个任务，且告警依赖建案成功。
         jobs = ToolQueueService(db, context.settings).enqueue_report(report.id, report.risk_level)
         expect(len(jobs) == 3, f"expected 3 jobs for high risk report, got {len(jobs)}")
         excel_job = next(job for job in jobs if job.kind == ToolJobKind.EXCEL_REPORT.value)
@@ -559,6 +611,7 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
         expect(alert_job.depends_on_job_id == case_job.id, "alert job does not depend on case creation job")
         expect(not worker._dependency_ready(db, alert_job), "alert dependency should not be ready before case creation success")
 
+        # 重复执行 Excel 写入和建案时应复用原记录，不产生重复副作用。
         tools = ToolOrchestrationService(db, context.settings)
         excel_record = tools.write_excel(report)
         expect(excel_record.status == ToolStatus.SUCCESS.value, f"Excel write failed: {excel_record.message}")
@@ -569,6 +622,7 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
         second_case_record = tools.create_case(report)
         expect(second_case_record.id == case_record.id, "case creation is not idempotent")
 
+        # 人工模拟建案任务成功，此后告警任务的依赖才应就绪。
         case_job.status = ToolJobStatus.SUCCESS.value
         db.add(case_job)
         db.commit()
@@ -579,12 +633,14 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
         db.refresh(case_record)
         expect(case_record.status == RiskCaseStatus.ALERT_SENT.value, "case did not move to ALERT_SENT after alert")
 
+        # 每秒只允许一次时，第二次立即请求应被限流并给出重试等待时间。
         limiter = RateLimiter(1)
         first_allowed, _ = limiter.allow()
         second_allowed, retry_after = limiter.allow()
         expect(first_allowed, "rate limiter rejected first event")
         expect(not second_allowed and retry_after > 0, "rate limiter did not throttle second event")
 
+        # 已用尽最大重试次数的任务失败后，应转为 DEAD 并创建死信记录。
         dead_job = ToolJob(
             report_id=report.id,
             kind=ToolJobKind.EXCEL_REPORT.value,
@@ -617,18 +673,22 @@ def run_tool_queue_harness(context: HarnessContext) -> dict:
 
 
 def collect_chat_stream(service, user, request) -> tuple[list[dict], str]:
+    """在同步 Harness 中消费异步聊天流，返回 SSE 事件和拼接后的助手文本。"""
+
     async def collect() -> list[dict]:
         events = []
         async for chunk in service.stream_chat(user, request):
             events.extend(parse_sse(chunk))
         return events
 
+    # asyncio.run 为内部协程创建事件循环，直到整个流消费完毕。
     events = asyncio.run(collect())
     assistant = "".join(event["data"].get("content", "") for event in events if event["event"] == "token")
     return events, assistant
 
 
 def parse_sse(chunk: str) -> list[dict]:
+    """将 `event:`/`data:` 组成的 SSE 文本块解析为便于断言的字典。"""
     events = []
     for block in chunk.strip().split("\n\n"):
         if not block:
@@ -645,16 +705,19 @@ def parse_sse(chunk: str) -> list[dict]:
 
 
 def basic_auth(username: str, password: str) -> dict[str, str]:
+    """构造 HTTP Basic Authentication 请求头。"""
     token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
     return {"Authorization": f"Basic {token}"}
 
 
 def expect(condition: bool, message: str) -> None:
+    """在条件不成立时抛出可被 Harness 单独识别的断言异常。"""
     if not condition:
         raise HarnessFailure(message)
 
 
 def write_report(context: HarnessContext, results: list[CheckResult]) -> dict:
+    """汇总环境和套件结果，并写入 JSON 报告。"""
     report = {
         "createdAt": datetime.utcnow().isoformat(),
         "environment": {
@@ -681,6 +744,7 @@ def write_report(context: HarnessContext, results: list[CheckResult]) -> dict:
 
 
 def print_report(report: dict) -> None:
+    """在终端输出简洁的成败摘要，详细结果仍保留在 JSON 报告中。"""
     print("MindBridge Engineering Harness")
     print(f"Report: {report['reportPath']}")
     print("")
@@ -697,4 +761,5 @@ def print_report(report: dict) -> None:
 
 
 if __name__ == "__main__":
+    # 仅当文件被直接执行时启动；作为模块导入时不自动运行。
     sys.exit(main())
