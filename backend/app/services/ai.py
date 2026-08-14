@@ -130,41 +130,73 @@ class AiClient:
     def _openai(self, messages: list[AiMessage], stream: bool) -> str:
         # 这里调用 OpenAI Chat Completions 兼容接口，密钥放在 Bearer 请求头中。
         headers = {"Authorization": f"Bearer {self.settings.openai_api_key}"}
-        payload = {
-            "model": self.settings.openai_model,
-            "messages": [m.model_dump() for m in messages],
-            "temperature": self.settings.ai_temperature,
-            "max_tokens": self.settings.ai_max_tokens,
-            "stream": stream,
-        }
-        response = httpx.post(f"{self.settings.openai_base_url}/chat/completions", headers=headers, json=payload, timeout=60)
+        payload = self._openai_payload(messages, stream)
+        response = httpx.post(
+            f"{self.settings.openai_base_url}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=60,
+        )
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
 
     async def _openai_stream(self, messages: list[AiMessage]):
         headers = {"Authorization": f"Bearer {self.settings.openai_api_key}"}
-        payload = {
+        payload = self._openai_payload(messages, stream=True)
+        async with httpx.AsyncClient(timeout=60) as client:
+            async for token in self._openai_stream_once(client, headers, payload):
+                yield token
+
+    def _openai_payload(
+        self,
+        messages: list[AiMessage],
+        stream: bool,
+    ) -> dict[str, object]:
+        """按模型能力一次性构建 Chat Completions 请求参数。"""
+        payload: dict[str, object] = {
             "model": self.settings.openai_model,
             "messages": [m.model_dump() for m in messages],
-            "temperature": self.settings.ai_temperature,
-            "max_tokens": self.settings.ai_max_tokens,
-            "stream": True,
+            "stream": stream,
         }
-        async with httpx.AsyncClient(timeout=60) as client:
-            async with client.stream("POST", f"{self.settings.openai_base_url}/chat/completions", headers=headers, json=payload) as response:
-                response.raise_for_status()
-                # OpenAI 流式响应采用 SSE：普通行以 data: 开头，[DONE] 表示结束。
-                async for line in response.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    raw = line.removeprefix("data: ").strip()
-                    if raw == "[DONE]":
-                        break
-                    data = json.loads(raw)
-                    # delta.content 只包含这一帧新生成的文本，由上层负责拼接。
-                    token = data["choices"][0].get("delta", {}).get("content", "")
-                    if token:
-                        yield token
+        if self._is_gpt_5_6_model():
+            # GPT-5.6 使用新版 token 字段，且当前只支持默认 temperature=1。
+            payload["max_completion_tokens"] = self.settings.ai_max_tokens
+        else:
+            # 保留旧 OpenAI 兼容端点原有的参数形式。
+            payload["temperature"] = self.settings.ai_temperature
+            payload["max_tokens"] = self.settings.ai_max_tokens
+        return payload
+
+    def _is_gpt_5_6_model(self) -> bool:
+        model = self.settings.openai_model.strip().lower()
+        return model == "gpt-5.6" or model.startswith("gpt-5.6-")
+
+    async def _openai_stream_once(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        payload: dict[str, object],
+    ):
+        """发起一次流式请求并逐个返回文本增量。"""
+        async with client.stream(
+            "POST",
+            f"{self.settings.openai_base_url}/chat/completions",
+            headers=headers,
+            json=payload,
+        ) as response:
+            response.raise_for_status()
+            # OpenAI 流式响应采用 SSE：普通行以 data: 开头，[DONE] 表示结束。
+            async for line in response.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                raw = line.removeprefix("data: ").strip()
+                if raw == "[DONE]":
+                    break
+                data = json.loads(raw)
+                # delta.content 只包含这一帧新生成的文本，由上层负责拼接。
+                token = data["choices"][0].get("delta", {}).get("content", "")
+                if token:
+                    yield token
 
     def _mock(self, messages: list[AiMessage]) -> str:
         """不调用外部模型的确定性回退，主要用于本地开发和回归测试。"""

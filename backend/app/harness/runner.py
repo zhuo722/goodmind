@@ -1,3 +1,10 @@
+"""MindBridge 工程 Harness 的命令行运行器。
+
+该模块使用 SQLite、mock AI 和内存短期记忆构建可重复的隔离环境，
+集中验证风险安全、Agent 路由、Skills、RAG、API 和工具队列。
+每个套件执行前都会重置数据库和内存，最后生成 JSON 报告及 CI 可识别的退出码。
+"""
+
 from __future__ import annotations
 
 import argparse

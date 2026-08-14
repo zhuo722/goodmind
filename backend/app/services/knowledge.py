@@ -124,12 +124,12 @@ class KnowledgeService:
         rows = []
         for index, chunk in enumerate(chunks):
             row = KnowledgeChunk(source=source, source_index=index, content=chunk)
-            self.db.add(row)
+            self.db.add(row) # 告诉 SQLAlchemy 准备新增
             rows.append(row)
         # flush 先获取数据库生成的 chunk.id，Chroma 需要该 ID 做两端关联。
-        self.db.flush()
+        self.db.flush() # 执行 SQL，拿到主键，但事务还没最终确认
         self._index_vector_chunks(rows)
-        self.db.commit()
+        self.db.commit() # 正式提交事务
         return len(chunks)
 
     def ingest_file(self, filename: str, data: bytes) -> int:
@@ -279,7 +279,11 @@ class KnowledgeService:
             self._handle_vector_error("delete_source", exc)
 
     def _index_vector_chunks(self, chunks: list[KnowledgeChunk]) -> None:
-        """为新增知识块生成向量，同时写入数据库缓存和 Chroma。"""
+        """为知识块生成或复用向量，更新 ORM 对象的向量字段，并写入 Chroma。
+
+        本方法只修改 `chunk.embedding_json`，数据库持久化由调用方 `ingest()`
+        后续执行的 `self.db.commit()` 完成。
+        """
         if not chunks or not self.vector_store.can_embed:
             return
         try:
