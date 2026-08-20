@@ -6,13 +6,16 @@
 
 import json
 import math
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.bootstrap import create_schema, seed_data
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.services.knowledge import KnowledgeService
+
+# 报告时间戳统一用东八区（北京时间），避免和本地时钟对不上。
+CST = timezone(timedelta(hours=8))
 
 
 def evaluate() -> dict:
@@ -34,7 +37,7 @@ def evaluate() -> dict:
         hits = [item for item in results if item["hit"]]
         # 整体指标均为逐题指标的宏平均，每个问题权重相同。
         report = {
-            "createdAt": datetime.utcnow().isoformat(),
+            "createdAt": datetime.now(CST).isoformat(),
             "dataset": settings.rag_eval_dataset,
             "topK": settings.knowledge_top_k,
             "totalCases": len(results),

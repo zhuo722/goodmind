@@ -4,9 +4,11 @@ import json
 import logging
 import math
 import re
+import threading
 from dataclasses import dataclass
 from typing import Hashable
 
+import bm25s
 from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
@@ -390,46 +392,49 @@ def hybrid_score(query: str, content: str) -> float:
     return token_cosine(query, content) * 0.75 + keyword_score(query, content) * 0.25
 
 
+# 全局只有一份知识库语料，索引按知识块 ID 集合签名判断新鲜度并复用，
+# 避免像手写版本那样每次查询都重新分词、重新统计词频/文档频率。
+_bm25_index_lock = threading.Lock()
+_bm25_index_signature: tuple[int, ...] | None = None
+_bm25_index_retriever: bm25s.BM25 | None = None
+_bm25_index_chunk_ids: list[int] = []
+
+
 def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
     """为所有知识块计算 BM25 分数，返回 chunk_id 到分数的映射。"""
-    query_terms = counts(tokenize(query))
-    if not query_terms or not chunks:
+    query_tokens = tokenize(query)
+    if not query_tokens or not chunks:
         return {}
-
-    documents = []
-    doc_freqs: dict[str, int] = {}
-    for chunk in chunks:
-        if chunk.id is None:
-            continue
-        token_counts = counts(tokenize(chunk.content))
-        documents.append((chunk.id, token_counts, sum(token_counts.values())))
-        for term in token_counts:
-            doc_freqs[term] = doc_freqs.get(term, 0) + 1
-
-    total_docs = len(documents)
-    if total_docs == 0:
+    retriever, chunk_ids = _get_bm25_index(chunks)
+    if retriever is None:
         return {}
-    average_length = sum(length for _, _, length in documents) / total_docs or 1.0
-    # k1 控制词频饱和速度，b 控制文档长度归一化强度。
-    k1 = 1.5
-    b = 0.75
-    scores: dict[int, float] = {}
+    # k 取语料全量，保证下游（如 _retrieve_bm25）能拿到任意 chunk 的分数再自行截断 top_k。
+    results, scores = retriever.retrieve(
+        [query_tokens], k=len(chunk_ids), show_progress=False, sorted=False
+    )
+    return {
+        chunk_ids[doc_index]: float(score)
+        for doc_index, score in zip(results[0], scores[0])
+        if score > 0
+    }
 
-    for chunk_id, token_counts, doc_length in documents:
-        score = 0.0
-        length_norm = k1 * (1.0 - b + b * doc_length / average_length)
-        for term, query_frequency in query_terms.items():
-            term_frequency = token_counts.get(term, 0)
-            if term_frequency == 0:
-                continue
-            doc_frequency = doc_freqs.get(term, 0)
-            # 在越少文档中出现的词区分度越高，IDF 权重也越大。
-            idf = math.log(1.0 + (total_docs - doc_frequency + 0.5) / (doc_frequency + 0.5))
-            query_boost = 1.0 + math.log(query_frequency)
-            score += idf * query_boost * (term_frequency * (k1 + 1.0)) / (term_frequency + length_norm)
-        if score > 0:
-            scores[chunk_id] = score
-    return scores
+
+def _get_bm25_index(chunks: list[KnowledgeChunk]) -> tuple[bm25s.BM25 | None, list[int]]:
+    """按知识块 ID 集合签名判断 BM25S 索引缓存是否新鲜，不新鲜才重建。"""
+    global _bm25_index_signature, _bm25_index_retriever, _bm25_index_chunk_ids
+    ordered = sorted((chunk for chunk in chunks if chunk.id is not None), key=lambda chunk: chunk.id)
+    signature = tuple(chunk.id for chunk in ordered)
+    if not signature:
+        return None, []
+    with _bm25_index_lock:
+        if signature != _bm25_index_signature:
+            # method="lucene" 是 bm25s 内置变体里 IDF 非负
+            retriever = bm25s.BM25(method="lucene", k1=1.5, b=0.75)
+            retriever.index([tokenize(chunk.content) for chunk in ordered], show_progress=False)
+            _bm25_index_retriever = retriever
+            _bm25_index_chunk_ids = [chunk.id for chunk in ordered]
+            _bm25_index_signature = signature
+        return _bm25_index_retriever, _bm25_index_chunk_ids
 
 
 def rerank_score(query: str, content: str, base_score: float) -> float:

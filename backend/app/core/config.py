@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     rag_eval_output: str = "target/rag-eval-report.json"
     rag_eval_enabled: bool = False
     rag_eval_exit_after_run: bool = False
+    intent_eval_dataset: str = "backend/app/intent_eval/mindbridge-intent-eval.json"
+    intent_eval_output: str = "target/intent-eval-report.json"
     excel_path: str = "data/mindbridge-risk-ledger.xlsx"
     redis_url: str = "redis://127.0.0.1:6379/0"
     redis_memory_ttl_seconds: int = 86400

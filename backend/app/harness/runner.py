@@ -16,9 +16,12 @@ import sys
 import traceback
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+
+# 报告时间戳统一用东八区（北京时间），避免和本地时钟对不上。
+CST = timezone(timedelta(hours=8))
 
 
 class HarnessFailure(AssertionError):
@@ -173,9 +176,11 @@ def build_context() -> HarnessContext:
         database.engine.dispose()
     database.engine = create_engine(settings.database_url, connect_args={"check_same_thread": False}, pool_pre_ping=True)
     database.SessionLocal = sessionmaker(bind=database.engine, autoflush=False, autocommit=False)
+    backend_dir = Path(__file__).resolve().parents[2]
     return HarnessContext(
-        root=Path(__file__).resolve().parents[2],
-        target_dir=Path(__file__).resolve().parents[2] / "target" / "harness",
+        # settings 里的路径（如 rag_eval_dataset）都是相对仓库根目录，而非 backend 目录。
+        root=backend_dir.parent,
+        target_dir=backend_dir / "target" / "harness",
         settings=settings,
         database=database,
     )
@@ -507,7 +512,7 @@ def run_rag_harness(context: HarnessContext) -> dict:
         expect(metrics["recallAtK"] >= 0.95, f"RAG recallAtK below threshold: {metrics['recallAtK']:.3f}")
         expect(metrics["mrr"] >= 0.75, f"RAG MRR below threshold: {metrics['mrr']:.3f}")
         expect(metrics["ndcgAtK"] >= 0.75, f"RAG NDCG below threshold: {metrics['ndcgAtK']:.3f}")
-        report = {"createdAt": datetime.utcnow().isoformat(), "metrics": metrics, "results": results}
+        report = {"createdAt": datetime.now(CST).isoformat(), "metrics": metrics, "results": results}
         output = context.target_dir / "rag-eval-report.json"
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return metrics | {"report": str(output)}
@@ -726,7 +731,7 @@ def expect(condition: bool, message: str) -> None:
 def write_report(context: HarnessContext, results: list[CheckResult]) -> dict:
     """汇总环境和套件结果，并写入 JSON 报告。"""
     report = {
-        "createdAt": datetime.utcnow().isoformat(),
+        "createdAt": datetime.now(CST).isoformat(),
         "environment": {
             "databaseUrl": context.settings.database_url,
             "aiProvider": context.settings.ai_provider,
