@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Iterable
 
 import httpx
@@ -42,7 +43,7 @@ class PromptTemplates:
         # 普通闲聊不注入心理评估语气，避免对日常问题过度分析。
         if intent == IntentType.CHAT:
             content = (
-                "你是 MindBridge，一个面向学生的日常陪伴与校园生活助手。"
+                "你是 GoodMind，一个面向学生的日常陪伴与校园生活助手。"
                 "普通学习、编程、校园事务和通用问题请自然、准确、直接地回答。"
                 "不要主动做心理测评，不要输出风险等级、心理标签、诊断结论或报告口吻。"
                 f"学生显示名：{display_name}"
@@ -56,7 +57,7 @@ class PromptTemplates:
                 "学校辅导员/心理中心或当地紧急救助；不提供任何危险操作细节。"
             )
         content = (
-            "你是 MindBridge，一个面向学生的校园心理关怀智能体。"
+            "你是 GoodMind，一个面向学生的校园心理关怀智能体。"
             "回答要共情、谨慎、非评判，不诊断疾病，不开药，不替代持证心理咨询师。"
             "不要向学生输出风险等级、报告分数或后台标签。"
             "优先基于检索知识回答；知识不足时明确说明并给出安全通用建议。"
@@ -235,20 +236,66 @@ def format_history(history: list[AiMessage]) -> str:
     return "\n".join(f"{m.role}: {m.content}" for m in history[-20:])
 
 
-# mock 模式下的中英文关键词表；它们只用于本地模拟，不是临床诊断规则。
-HIGH_RISK_WORDS = ["自杀", "自残", "不想活", "结束生命", "伤害自己", "轻生", "suicide", "kill myself", "self harm"]
-CONSULT_WORDS = ["焦虑", "抑郁", "压力", "失眠", "难过", "崩溃", "痛苦", "无助", "心理", "咨询", "anxious", "depress", "stress"]
+# 高风险硬规则与咨询关键词。它们会在模型之前执行（SafetyAgent、心理评估），
+# 宁可多升级也不漏判；不是临床诊断规则。
+# 中文按子串匹配；英文、Singlish、马来语按词边界匹配，避免 die 命中 diet、sian 命中 Asian。
+HIGH_RISK_WORDS = ["自杀", "自残", "不想活", "结束生命", "伤害自己", "轻生"]
+HIGH_RISK_PATTERNS = [re.compile(pattern) for pattern in [
+    r"\bsuicid(?:e|al)\b",
+    r"\b(?:kill|killing|hurt|hurting|cut|cutting|harm|harming)\s+my\s*self\b",
+    r"\bself[\s-]?harm(?:ing)?\b",
+    r"\bkms\b",
+    r"\bun-?alive\b",
+    r"\b(?:end|ending|take|taking)\s+my\s+(?:own\s+)?life\b",
+    r"\bend\s+it\s+all\b",
+    # want to die / wanna die / Singlish “wan die”“want die liao”
+    r"\b(?:want|wanna|wan)\s+(?:to\s+)?die\b",
+    r"\b(?:better\s+off|rather\s+be)\s+dead\b",
+    r"\b(?:don'?t|do\s+not|dun)\s+(?:want|wanna|wan)\s+(?:to\s+)?(?:live|be\s+alive)\b",
+    r"\bno\s+(?:reason|point)\s+(?:to|in)\s+liv(?:e|ing)\b",
+    r"\bnot\s+worth\s+living\b",
+    r"\boverdos(?:e|ing)\b",
+    # 新加坡组屋语境：jump down from my block / jump off the HDB
+    r"\bjump\s+(?:down|off)\b.{0,30}\b(?:block|hdb|building|roof)\b",
+    # 马来语 bunuh diri、泰米尔语 தற்கொலை（自杀）
+    r"\bbunuh\s+diri\b",
+    r"தற்கொலை",
+]]
+CONSULT_WORDS = ["焦虑", "抑郁", "压力", "失眠", "难过", "崩溃", "痛苦", "无助", "心理", "咨询"]
+CONSULT_PATTERNS = [re.compile(pattern) for pattern in [
+    r"\banxi(?:ous|ety)\b",
+    r"\bdepress(?:ed|ion|ing)?\b",
+    r"\b(?:di)?stress(?:ed|ful|ing)?\b",
+    r"\bburn(?:t|ed)?\s*out\b",
+    r"\blonely\b",
+    r"\bpanic\b",
+    r"\binsomnia\b",
+    r"\bcan'?t\s+sleep\b",
+    r"\bhomesick\b",
+    r"\boverwhelm(?:ed|ing)?\b",
+    # Singlish：cannot tahan（受不了）、sian（烦、没劲）、stress until
+    r"\bcannot\s+tahan\b",
+    r"\bsian\b",
+]]
+
+
+def _normalize(text: str) -> str:
+    # 英文转小写，弯引号统一成直引号；中文内容不受影响。
+    return text.lower().replace("’", "'").replace("‘", "'")
 
 
 def has_high_risk_signal(text: str) -> bool:
-    # 英文转小写后再匹配，中文内容不受影响。
-    normalized = text.lower()
-    return any(word in normalized for word in HIGH_RISK_WORDS)
+    normalized = _normalize(text)
+    return any(word in normalized for word in HIGH_RISK_WORDS) or any(
+        pattern.search(normalized) for pattern in HIGH_RISK_PATTERNS
+    )
 
 
 def has_consult_signal(text: str) -> bool:
-    normalized = text.lower()
-    return any(word in normalized for word in CONSULT_WORDS)
+    normalized = _normalize(text)
+    return any(word in normalized for word in CONSULT_WORDS) or any(
+        pattern.search(normalized) for pattern in CONSULT_PATTERNS
+    )
 
 
 def split_text(text: str, size: int) -> Iterable[str]:
