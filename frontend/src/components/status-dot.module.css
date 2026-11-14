@@ -1,0 +1,40 @@
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--moss);
+}
+
+.status[data-tone="pending"] .dot {
+  background: var(--ochre);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.status[data-tone="down"] .dot {
+  background: var(--ember);
+}
+
+.status[data-tone="ok"] .dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid var(--moss);
+  opacity: 0.4;
+}
+
+@keyframes pulse {
+  50% { opacity: 0.35; }
+}

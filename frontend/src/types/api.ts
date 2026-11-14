@@ -95,3 +95,51 @@ export type ChatStreamEvent =
   | { type: "error"; message: string }
   | { type: "done" };
 
+
+export interface CaseNote {
+  id: number;
+  caseId: number;
+  actor: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AgentStepRecord {
+  kind?: string;
+  step?: number;
+  agent?: string;
+  action?: string;
+  observation?: string;
+  type?: string;
+  actor?: string;
+  message?: string;
+  title?: string;
+  status?: string;
+  owner?: string;
+  artifactKind?: string;
+  confidence?: number;
+}
+
+export interface RetrievedKnowledge {
+  chunk_id?: number | null;
+  source: string;
+  content: string;
+  score: number;
+}
+
+export interface AgentTrace {
+  id: number;
+  sessionId: string;
+  reportId?: number | null;
+  username: string;
+  intent: string;
+  riskLevel: string;
+  originalInput: string;
+  sanitizedInput: string;
+  memoryBrief: string;
+  agentSteps: AgentStepRecord[];
+  retrievedKnowledge: RetrievedKnowledge[];
+  responseMessages: { role: string; content: string }[];
+  assessment: Record<string, unknown>;
+  createdAt: string;
+}
