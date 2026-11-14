@@ -1,4 +1,4 @@
-"""MindBridge RAG 离线检索评测运行器。
+"""GoodMind RAG 离线检索评测运行器。
 
 该模块不评估大模型最终回复，只检查每个问题的 Top-K 检索结果是否
 命中期望来源或关键词，并汇总 Recall、Precision、MRR 和 NDCG 等指标。

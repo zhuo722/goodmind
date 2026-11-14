@@ -370,7 +370,7 @@ class ContextAgent(BaseAutonomousAgent):
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
         """压缩历史、生成记忆摘要，并按需执行知识检索与 Skill 选择。"""
         from app.services.memory import compact_history_for_prompt
-        from app.services.skills import MindBridgeSkillLibrary
+        from app.services.skills import GoodMindSkillLibrary
 
         # 历史先按配置压缩，再进一步摘要，避免 prompt 无限增长。
         history = self._load_history()
@@ -387,7 +387,7 @@ class ContextAgent(BaseAutonomousAgent):
         if intent != IntentType.CHAT or risk != RiskLevel.LOW:
             query = self._rewrite_query(memory_brief, board.model_input)
             retrieved = self.services.knowledge.retrieve(query, self.services.settings.knowledge_top_k)
-            skill_context = MindBridgeSkillLibrary.response_skill_context(intent, risk, board.user_input)
+            skill_context = GoodMindSkillLibrary.response_skill_context(intent, risk, board.user_input)
         payload = {
             "memoryBrief": memory_brief,
             "modelHistory": model_history,

@@ -1,6 +1,6 @@
-# MindBridge
+# GoodMind
 
-MindBridge 是面向高校学生的心理陪伴与风险管理应用。前端使用 Next.js App Router，后端使用 FastAPI，并通过事件驱动的多 Agent 协作完成理解、风险审查、上下文检索和回复生成。
+GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使用 Next.js App Router，后端使用 FastAPI，并通过事件驱动的多 Agent 协作完成理解、风险审查、上下文检索和回复生成。
 
 > 本项目不替代持证心理咨询、医疗诊断或紧急救助。默认账号仅用于本地开发。
 
@@ -136,10 +136,10 @@ Ollama 配置示例：
 ```env
 AI_PROVIDER=ollama
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=mindbridge-qwen2.5-7b-ft:latest
+OLLAMA_MODEL=goodmind-qwen2.5-7b-ft:latest
 ```
 
-本地模型权重放在 `backend/models/mindbridge-qwen2.5-7b-ft/`，不要提交 GGUF 文件。
+本地模型权重放在 `backend/models/goodmind-qwen2.5-7b-ft/`，不要提交 GGUF 文件。
 
 ## 数据与查看方式
 
@@ -148,12 +148,12 @@ OLLAMA_MODEL=mindbridge-qwen2.5-7b-ft:latest
 | MySQL | 用户、完整消息、报告、个案、审计 | `127.0.0.1:13306` |
 | Redis | 最近消息和 Agent 私有短期记忆 | `127.0.0.1:16379` |
 | Chroma | 知识库向量与快照 | `data/chroma*` |
-| Excel | 风险台账 | `data/mindbridge-risk-ledger.xlsx` |
+| Excel | 风险台账 | `data/goodmind-risk-ledger.xlsx` |
 
-DBeaver 连接 MySQL：数据库、用户名和密码均为 `mindbridge`。Redis 可使用 RedisInsight，连接 `127.0.0.1:16379`；也可执行：
+DBeaver 连接 MySQL：数据库、用户名和密码均为 `goodmind`。Redis 可使用 RedisInsight，连接 `127.0.0.1:16379`；也可执行：
 
 ```bash
-docker compose exec redis redis-cli --scan --pattern 'mindbridge:*'
+docker compose exec redis redis-cli --scan --pattern 'goodmind:*'
 ```
 
 ## 质量检查

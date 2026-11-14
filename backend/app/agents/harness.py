@@ -13,7 +13,7 @@ from app.models.entities import ChatMessage, ChatSession, PsychologicalReport, U
 from app.schemas.dtos import AiMessage, ChatRequest
 from app.services.assessment import PsychologyAssessment
 from app.services.knowledge import SearchResult
-from app.services.mcp_client import MindBridgeMcpToolClient
+from app.services.mcp_client import GoodMindMcpToolClient
 from app.services.memory import RedisShortTermMemoryStore
 from app.services.privacy import PrivacySanitizer
 from app.services.tool_queue import ToolQueueService
@@ -52,8 +52,8 @@ class AgentHarnessOutcome:
     trace_id: int | None
 
 
-class MindBridgeAgentHarness:
-    """编排 MindBridge Agent 的一轮完整对话。
+class GoodMindAgentHarness:
+    """编排 GoodMind Agent 的一轮完整对话。
 
     该类负责输入准备、Agent 调用、数据持久化、风险报告、工具计划和追踪数据，
     使 HTTP/SSE 接口层只需负责接收请求和返回响应。
@@ -124,7 +124,7 @@ class MindBridgeAgentHarness:
             ToolQueueService(self.db, self.settings).enqueue_report(tool_plan.report_id, tool_plan.risk_level)
             return ["queued"]
         # 未启用队列时，在当前流程中直接调用 MCP 工具。
-        return await MindBridgeMcpToolClient(self.settings).handle_report(tool_plan.report_id, tool_plan.risk_level)
+        return await GoodMindMcpToolClient(self.settings).handle_report(tool_plan.report_id, tool_plan.risk_level)
 
     def save_message(self, user: UserAccount, session: ChatSession, role: MessageRole, content: str) -> None:
         """将消息写入持久化数据库，并更新 Redis 短期记忆。"""

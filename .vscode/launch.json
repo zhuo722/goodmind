@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "MindBridge Backend (Chroma Debug)",
+      "name": "GoodMind Backend (Chroma Debug)",
       "type": "debugpy",
       "request": "launch",
       "module": "uvicorn",
@@ -17,7 +17,7 @@
       "envFile": "${workspaceFolder}/.env",
       "env": {
         "PYTHONPATH": "${workspaceFolder}/backend",
-        "DATABASE_URL": "mysql+pymysql://mindbridge:mindbridge@127.0.0.1:13306/mindbridge?charset=utf8mb4",
+        "DATABASE_URL": "mysql+pymysql://goodmind:goodmind@127.0.0.1:13306/goodmind?charset=utf8mb4",
         "REDIS_URL": "redis://127.0.0.1:16379/0"
       },
       "python": "${workspaceFolder}/.venv/bin/python",

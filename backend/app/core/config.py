@@ -26,15 +26,15 @@ class Settings(BaseSettings):
     ai_temperature: float = 0.35
     ai_max_tokens: int = 512
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "mindbridge-qwen2.5-7b-ft:latest"
-    finetuned_model_name: str = "mindbridge-qwen2.5-7b-ft:latest"
-    finetuned_model_dir: str = "backend/models/mindbridge-qwen2.5-7b-ft"
-    finetuned_model_file: str = "mindbridge-qwen2.5-7b-ft-q4_k_m.gguf"
+    ollama_model: str = "goodmind-qwen2.5-7b-ft:latest"
+    finetuned_model_name: str = "goodmind-qwen2.5-7b-ft:latest"
+    finetuned_model_dir: str = "backend/models/goodmind-qwen2.5-7b-ft"
+    finetuned_model_file: str = "goodmind-qwen2.5-7b-ft-q4_k_m.gguf"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
-    database_url: str = "mysql+pymysql://mindbridge:mindbridge@127.0.0.1:3306/mindbridge?charset=utf8mb4"
+    database_url: str = "mysql+pymysql://goodmind:goodmind@127.0.0.1:3306/goodmind?charset=utf8mb4"
     chat_history_limit: int = 10
     knowledge_top_k: int = 4
     knowledge_candidate_k: int = 16
@@ -46,17 +46,17 @@ class Settings(BaseSettings):
     knowledge_vector_enabled: bool = True
     knowledge_vector_required: bool = False
     chroma_persist_dir: str = "data/chroma"
-    chroma_collection_name: str = "mindbridge_knowledge"
+    chroma_collection_name: str = "goodmind_knowledge"
     chroma_snapshot_dir: str = "data/chroma-snapshots"
     chroma_snapshot_keep: int = 5
     embedding_timeout_seconds: float = 30.0
-    rag_eval_dataset: str = "backend/app/rag_eval/mindbridge-rag-eval.json"
+    rag_eval_dataset: str = "backend/app/rag_eval/goodmind-rag-eval.json"
     rag_eval_output: str = "target/rag-eval-report.json"
     rag_eval_enabled: bool = False
     rag_eval_exit_after_run: bool = False
-    intent_eval_dataset: str = "backend/app/intent_eval/mindbridge-intent-eval.json"
+    intent_eval_dataset: str = "backend/app/intent_eval/goodmind-intent-eval.json"
     intent_eval_output: str = "target/intent-eval-report.json"
-    excel_path: str = "data/mindbridge-risk-ledger.xlsx"
+    excel_path: str = "data/goodmind-risk-ledger.xlsx"
     redis_url: str = "redis://127.0.0.1:6379/0"
     redis_memory_ttl_seconds: int = 86400
     redis_memory_max_messages: int = 40
@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     alert_email_delivery_mode: str = "log"
     alert_email_from: str = ""
     alert_email_to: str = ""
-    alert_email_subject_prefix: str = "[MindBridge 高风险预警]"
+    alert_email_subject_prefix: str = "[GoodMind 高风险预警]"
     tool_queue_enabled: bool = True
     tool_queue_poll_interval_seconds: float = 1.0
     tool_queue_batch_size: int = 10

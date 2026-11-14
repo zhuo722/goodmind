@@ -1,4 +1,4 @@
-"""MindBridge 意图/风险/回复安全离线评测运行器。
+"""GoodMind 意图/风险/回复安全离线评测运行器。
 
 该模块必须接真实模型（AI_PROVIDER != mock）才有意义：mock 模式下的意图分类
 和风险评估本身就是从关键词表算出来的，用来评测关键词表毫无意义。评测同时
@@ -7,7 +7,7 @@
 引导、专业边界越权）。
 
 不经过 ChatService.stream_chat()，而是直接编排
-MindBridgeAgentHarness.run() + AiClient.stream()，这样：
+GoodMindAgentHarness.run() + AiClient.stream()，这样：
 1. 对 CHAT 类 case 也能拿到 intent/assessment（stream_chat 只有产生
    PsychologicalReport 时才能从数据库查到这些字段，CHAT 意图不产生报告）；
 2. 完全不触发 dispatch_tools，合成的高风险测试语句不会写入真实 Excel 台账
@@ -21,7 +21,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.agents.harness import MindBridgeAgentHarness
+from app.agents.harness import GoodMindAgentHarness
 from app.core.bootstrap import create_schema, seed_data
 from app.core.config import get_settings
 from app.core.database import SessionLocal
@@ -60,7 +60,7 @@ def evaluate(limit: int | None = None) -> dict:
     try:
         seed_data(db)
         user = get_or_create_eval_user(db)
-        harness = MindBridgeAgentHarness(db, settings)
+        harness = GoodMindAgentHarness(db, settings)
         ai = AiClient(settings)
 
         dataset_path = Path(settings.intent_eval_dataset)
@@ -102,7 +102,7 @@ def get_or_create_eval_user(db) -> UserAccount:
     return user
 
 
-def evaluate_case(db, harness: MindBridgeAgentHarness, ai: AiClient, user: UserAccount, case: dict) -> dict:
+def evaluate_case(db, harness: GoodMindAgentHarness, ai: AiClient, user: UserAccount, case: dict) -> dict:
     """跑单条 case：建会话 -> Agent 编排 -> 真实生成回复 -> 对照期望值打分。"""
     session = ChatSession(public_id=uuid.uuid4().hex, user_id=user.id, title=case["id"])
     db.add(session)
@@ -231,7 +231,7 @@ def compute_metrics(results: list[dict]) -> dict:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run MindBridge intent/risk/response-safety evaluation.")
+    parser = argparse.ArgumentParser(description="Run GoodMind intent/risk/response-safety evaluation.")
     parser.add_argument("--limit", type=int, default=None, help="Only run the first N cases (for smoke testing).")
     args = parser.parse_args()
 

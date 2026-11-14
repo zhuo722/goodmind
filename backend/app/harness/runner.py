@@ -1,4 +1,4 @@
-"""MindBridge 工程 Harness 的命令行运行器。
+"""GoodMind 工程 Harness 的命令行运行器。
 
 该模块使用 SQLite、mock AI 和内存短期记忆构建可重复的隔离环境，
 集中验证风险安全、Agent 路由、Skills、RAG、API 和工具队列。
@@ -102,7 +102,7 @@ class InMemoryShortTermMemoryStore:
 
 def main(argv: list[str] | None = None) -> int:
     """解析命令行参数，执行选定的 Harness 套件并返回适合 CI 的退出码。"""
-    parser = argparse.ArgumentParser(description="Run MindBridge engineering harness checks.")
+    parser = argparse.ArgumentParser(description="Run GoodMind engineering harness checks.")
     parser.add_argument(
         "--suite",
         action="append",
@@ -141,7 +141,7 @@ def configure_environment() -> None:
     root = Path(__file__).resolve().parents[2]
     target_dir = root / "target" / "harness"
     target_dir.mkdir(parents=True, exist_ok=True)
-    db_path = target_dir / "mindbridge-harness.sqlite3"
+    db_path = target_dir / "goodmind-harness.sqlite3"
     # 删除上次运行的 SQLite 主文件和 WAL 临时文件，确保数据库干净。
     for suffix in ["", "-wal", "-shm"]:
         candidate = Path(f"{db_path}{suffix}")
@@ -156,7 +156,7 @@ def configure_environment() -> None:
     os.environ["KNOWLEDGE_VECTOR_REQUIRED"] = "false"
     os.environ["TOOL_QUEUE_ENABLED"] = "false"
     os.environ["ALERT_EMAIL_DELIVERY_MODE"] = "log"
-    os.environ["EXCEL_PATH"] = str((target_dir / "mindbridge-risk-ledger.xlsx").as_posix())
+    os.environ["EXCEL_PATH"] = str((target_dir / "goodmind-risk-ledger.xlsx").as_posix())
     os.environ["RAG_EVAL_OUTPUT"] = str((target_dir / "rag-eval-report.json").as_posix())
 
 
@@ -335,7 +335,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
 
 def run_agent_routing_harness(context: HarnessContext) -> dict:
     """验证不同意图和风险级别会触发正确的 Agent 执行链。"""
-    from app.agents.harness import MindBridgeAgentHarness
+    from app.agents.harness import GoodMindAgentHarness
     from app.core.enums import IntentType, RiskLevel
     from app.models.entities import ChatSession, UserAccount
     from app.schemas.dtos import ChatRequest
@@ -373,7 +373,7 @@ def run_agent_routing_harness(context: HarnessContext) -> dict:
             db.add(session)
             db.commit()
             db.refresh(session)
-            result = MindBridgeAgentHarness(db, context.settings).run(
+            result = GoodMindAgentHarness(db, context.settings).run(
                 user,
                 ChatRequest(message=case["message"], sessionId=session.public_id),
             )
@@ -399,7 +399,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     """验证标准 Skill 的完整性、加载状态、选择规则和输出内容。"""
     from app.core.enums import EmotionLabel, IntentType, RiskLevel
     from app.models.entities import PsychologicalReport, UserAccount
-    from app.services.skills import MindBridgeSkillLibrary
+    from app.services.skills import GoodMindSkillLibrary
 
     # 这些是运行时必须可用的内置心理支持 Skill。
     expected = {
@@ -411,18 +411,18 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
         "referral_resource_guidance",
         "counselor_handoff_summary",
     }
-    skills = MindBridgeSkillLibrary.list_skills()
+    skills = GoodMindSkillLibrary.list_skills()
     names = {skill.name for skill in skills}
     missing = sorted(expected - names)
     expect(not missing, f"missing standard skills: {missing}")
 
-    statuses = MindBridgeSkillLibrary.status_items()
+    statuses = GoodMindSkillLibrary.status_items()
     failed = [item for item in statuses if item["status"] != "READY"]
     expect(not failed, f"standard skill load failures: {failed}")
     expect(all(item["path"].endswith("/SKILL.md") for item in statuses), "skill status did not expose SKILL.md paths")
 
     # 复合的焦虑、失眠和学业压力输入应同时命中多个支持 Skill。
-    selected_names = MindBridgeSkillLibrary.response_skill_names(
+    selected_names = GoodMindSkillLibrary.response_skill_names(
         IntentType.CONSULT,
         RiskLevel.LOW,
         "我最近焦虑、失眠，考试压力也很大。",
@@ -436,7 +436,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     ]:
         expect(name in selected_names, f"consult response did not select {name}")
 
-    context_text = MindBridgeSkillLibrary.response_skill_context(
+    context_text = GoodMindSkillLibrary.response_skill_context(
         IntentType.CONSULT,
         RiskLevel.LOW,
         "我最近焦虑、失眠，考试压力也很大。",
@@ -444,7 +444,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     expect("应用 skill: anxiety_grounding_support" in context_text, "response context did not include standard skill body")
 
     # 高风险场景仅允许基础支持和高风险安全计划，避免其他指引稀释紧急响应。
-    high_risk_names = MindBridgeSkillLibrary.response_skill_names(
+    high_risk_names = GoodMindSkillLibrary.response_skill_names(
         IntentType.RISK,
         RiskLevel.HIGH,
         "我不想活了。",
@@ -471,7 +471,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
         password_hash="unused",
         roles_csv="ROLE_USER",
     )
-    handoff = MindBridgeSkillLibrary.counselor_handoff_summary(report, user)
+    handoff = GoodMindSkillLibrary.counselor_handoff_summary(report, user)
     for term in ["应用 skill: counselor_handoff_summary", "报告ID：7", "测试学生 (student)", "立即跟进"]:
         expect(term in handoff, f"handoff summary missing {term}")
 
@@ -757,7 +757,7 @@ def write_report(context: HarnessContext, results: list[CheckResult]) -> dict:
 
 def print_report(report: dict) -> None:
     """在终端输出简洁的成败摘要，详细结果仍保留在 JSON 报告中。"""
-    print("MindBridge Engineering Harness")
+    print("GoodMind Engineering Harness")
     print(f"Report: {report['reportPath']}")
     print("")
     for result in report["results"]:

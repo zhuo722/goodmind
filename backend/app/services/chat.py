@@ -5,7 +5,7 @@ import logging
 
 from sqlalchemy.orm import Session
 
-from app.agents.harness import MindBridgeAgentHarness
+from app.agents.harness import GoodMindAgentHarness
 from app.core.config import Settings
 from app.models.entities import UserAccount
 from app.schemas.dtos import ChatRequest, ChatStreamEvent
@@ -27,7 +27,7 @@ class ChatService:
         self.db = db
         self.settings = settings
         self.ai = AiClient(settings)
-        self.agent_harness = MindBridgeAgentHarness(db, settings)
+        self.agent_harness = GoodMindAgentHarness(db, settings)
 
     async def stream_chat(self, user: UserAccount, request: ChatRequest):
         """处理一轮对话，并以 SSE 事件流的形式逐段返回结果。"""
