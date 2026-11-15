@@ -29,6 +29,8 @@ class AgentRunResult:
     collaboration_events: list[Any] = field(default_factory=list)
     collaboration_tasks: list[Any] = field(default_factory=list)
     collaboration_artifacts: list[Any] = field(default_factory=list)
+    # 高风险轮次在循环内生成、并由 SafetyAgent 审核通过的完整回复；其他轮次为 None。
+    approved_reply: str | None = None
 
     @property
     def requires_report(self) -> bool:

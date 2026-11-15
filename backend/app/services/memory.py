@@ -67,6 +67,27 @@ class RedisShortTermMemoryStore:
         except Exception as exc:
             logger.warning("Redis memory replace unavailable: %s", exc)
 
+    def load_brief(self, session_public_id: str) -> str | None:
+        """读取上一轮回复后异步生成的记忆摘要；没有或 Redis 不可用时返回 None。"""
+        if self.client is None:
+            return None
+        try:
+            return self.client.get(self._brief_key(session_public_id)) or None
+        except Exception as exc:
+            logger.warning("Redis memory brief read unavailable: %s", exc)
+            return None
+
+    def save_brief(self, session_public_id: str, brief: str) -> None:
+        if self.client is None or not brief:
+            return
+        try:
+            self.client.set(self._brief_key(session_public_id), self.privacy.sanitize(brief), ex=self.settings.redis_memory_ttl_seconds)
+        except Exception as exc:
+            logger.warning("Redis memory brief write unavailable: %s", exc)
+
+    def _brief_key(self, session_public_id: str) -> str:
+        return f"goodmind:memory-brief:{session_public_id}"
+
     def _read(self, session_public_id: str, limit: int) -> list[AiMessage]:
         raw_items = self.client.lrange(self._key(session_public_id), -limit, -1)
         messages = []

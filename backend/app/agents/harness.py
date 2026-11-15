@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from app.agents.events import AgentEventType
 from app.agents.factory import create_agent_runtime
 from app.agents.result import AgentStep
 from app.core.config import Settings
@@ -53,6 +54,10 @@ class AgentHarnessOutcome:
     tool_plan: AgentToolPlan
     trace_id: int | None
     reply_language: str = "en"
+    # 每个 Agent 本轮累计耗时（毫秒），来自 AGENT_FINISHED 事件。
+    agent_timings_ms: dict[str, float] = field(default_factory=dict)
+    # 高风险轮次已在 Agent 循环内审核通过的完整回复，ChatService 直接发送。
+    approved_reply: str | None = None
 
 
 class GoodMindAgentHarness:
@@ -117,6 +122,8 @@ class GoodMindAgentHarness:
             tool_plan=tool_plan,
             trace_id=trace.id,
             reply_language=reply_language,
+            agent_timings_ms=agent_timings(agent_run.collaboration_events),
+            approved_reply=agent_run.approved_reply,
         )
 
     def save_assistant_message(self, user: UserAccount, session: ChatSession, content: str) -> None:
@@ -179,3 +186,12 @@ class GoodMindAgentHarness:
         self.db.commit()
         self.db.refresh(report)
         return report
+
+
+def agent_timings(events) -> dict[str, float]:
+    """按 Agent 汇总 AGENT_FINISHED 事件里的耗时。"""
+    timings: dict[str, float] = {}
+    for event in events:
+        if getattr(event.type, "value", event.type) == AgentEventType.AGENT_FINISHED.value:
+            timings[event.actor] = round(timings.get(event.actor, 0.0) + float(event.metadata.get("durationMs", 0.0)), 1)
+    return timings

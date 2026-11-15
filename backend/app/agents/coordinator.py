@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,9 @@ from app.core.enums import IntentType, RiskLevel
 from app.services.ai import has_high_risk_signal
 
 logger = logging.getLogger(__name__)
+
+# 这些派生任务的目标就是产出同名产物，产物出现即视为完成。
+SATISFIABLE_KINDS = frozenset({"intent", "risk", "context", "response_proposal"})
 
 # 进度观察者：收到被认领任务的 Agent 名，用于向前端推送“正在做什么”。
 ProgressObserver = Callable[[str], None]
@@ -111,8 +115,8 @@ class EventDrivenCoordinator:
             board = self._run_batch(board, batch, claim_counts)
             batch = []
             board, current_task = self._claim(board, task, candidate)
-            result = candidate.agent.act(current_task, board)
-            board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
+            result, elapsed_ms = self._act(candidate, current_task, board)
+            board = self._apply(board, current_task, candidate, result, elapsed_ms)
             claim_counts[candidate.agent.profile.name] += 1
         return self._run_batch(board, batch, claim_counts)
 
@@ -129,19 +133,40 @@ class EventDrivenCoordinator:
             results = []
             for current_task, candidate in claimed:
                 # 串行时保持旧行为：后一个 Agent 能看到前一个的产物。
-                result = candidate.agent.act(current_task, snapshot)
-                snapshot = snapshot.apply_turn_result(current_task, candidate.agent.profile.name, result)
+                result, elapsed_ms = self._act(candidate, current_task, snapshot)
+                snapshot = self._apply(snapshot, current_task, candidate, result, elapsed_ms)
                 results.append(result)
             board = snapshot
         else:
             with ThreadPoolExecutor(max_workers=len(claimed), thread_name_prefix="agent") as pool:
-                futures = [pool.submit(candidate.agent.act, current_task, snapshot) for current_task, candidate in claimed]
+                futures = [pool.submit(self._act, candidate, current_task, snapshot) for current_task, candidate in claimed]
                 results = [future.result() for future in futures]
-            for (current_task, candidate), result in zip(claimed, results):
-                board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
+            for (current_task, candidate), (result, elapsed_ms) in zip(claimed, results):
+                board = self._apply(board, current_task, candidate, result, elapsed_ms)
         for _, candidate in claimed:
             claim_counts[candidate.agent.profile.name] += 1
         return board
+
+    @staticmethod
+    def _act(candidate, task: AgentTask, board: CollaborationBlackboard):
+        """执行一次 Agent.act() 并返回 (结果, 耗时毫秒)。"""
+        started = time.perf_counter()
+        result = candidate.agent.act(task, board)
+        return result, (time.perf_counter() - started) * 1000
+
+    @staticmethod
+    def _apply(board: CollaborationBlackboard, task: AgentTask, candidate, result, elapsed_ms: float) -> CollaborationBlackboard:
+        """合并 Agent 产出，并追加一条带耗时的 AGENT_FINISHED 事件。"""
+        name = candidate.agent.profile.name
+        return board.apply_turn_result(task, name, result).append_event(
+            AgentEvent(
+                type=AgentEventType.AGENT_FINISHED,
+                actor=name,
+                task_id=task.id,
+                message=f"{elapsed_ms:.0f}ms",
+                metadata={"durationMs": round(elapsed_ms, 1)},
+            )
+        )
 
     def _claim(self, board: CollaborationBlackboard, task: AgentTask, candidate):
         """在黑板中标记认领并写入事件，同时通知进度观察者。"""
@@ -177,6 +202,7 @@ class EventDrivenCoordinator:
 
     def _derive_missing_work(self, board: CollaborationBlackboard, force_response: bool = False) -> CollaborationBlackboard:
         """根据当前产物和安全状态，按需创建下一步开放任务。"""
+        board = self._close_satisfied_tasks(board)
         # 有用户输入时，意图理解和安全评估是两项基础任务。
         board = self._ensure_task_for_missing_artifact(
             board,
@@ -256,6 +282,26 @@ class EventDrivenCoordinator:
                     metadata={"kind": "response", "revisionOf": critique.payload.get("responseArtifactId", "")},
                 ),
             )
+        return board
+
+    def _close_satisfied_tasks(self, board: CollaborationBlackboard) -> CollaborationBlackboard:
+        """关闭目标产物已经存在的派生任务。
+
+        Agent 可能通过认领根任务提前产出了意图/风险/上下文；如果对应的派生任务还开着，
+        同一个 Agent 会在下一轮再做一遍（多一次模型调用，还会耗掉它的认领预算，
+        导致修订后的回复没有预算再审核）。审核/修订任务针对具体回复，不在此列。
+        """
+        for task in board.open_tasks():
+            kind = task.metadata.get("kind")
+            if kind in SATISFIABLE_KINDS and board.latest_artifact(kind) is not None:
+                board = board.update_task(task.close()).append_event(
+                    AgentEvent(
+                        type=AgentEventType.TASK_CLOSED,
+                        actor=self.coordinator_agent.name,
+                        task_id=task.id,
+                        message=f"{kind} already published",
+                    )
+                )
         return board
 
     def _ensure_task_for_missing_artifact(

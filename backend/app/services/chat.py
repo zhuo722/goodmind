@@ -12,6 +12,7 @@ from app.core.enums import RiskLevel
 from app.models.entities import UserAccount
 from app.schemas.dtos import ChatRequest, ChatStreamEvent
 from app.services.ai import AiClient
+from app.services.memory_brief import refresh_memory_brief
 from app.services.output_guard import OutputGuard, detect_language
 
 
@@ -27,6 +28,9 @@ AGENT_STAGES = {
 
 # 流式绊线检查只看最近这段文本，避免每个 token 都扫描整条回复。
 TRIPWIRE_WINDOW = 400
+
+# 后台任务的强引用；只被事件循环弱引用的任务可能在完成前被回收。
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
 
 
 class ChatService:
@@ -82,11 +86,14 @@ class ChatService:
         is_high = getattr(risk, "value", risk) == RiskLevel.HIGH.value
         fallback_language = getattr(outcome, "reply_language", None) or detect_language(outcome.original_input)
 
-        # 要点 3：输出护栏。高风险轮次先完整生成再审查（安全优先于首字速度）；
-        # 其他轮次流式输出，但每段都做绊线检查，命中则停止并整体替换为安全回复。
+        # 要点 3：输出护栏。高风险轮次的完整回复已在 Agent 循环内生成并由 SafetyAgent 审核
+        # （不通过会退回修订），这里再过一遍护栏作为最后一道防线；没有已审核草稿时
+        # （例如预算耗尽走了兜底提示词）才在这里生成。其他轮次流式输出并做绊线检查。
         if is_high:
-            parts = [token async for token in self.ai.stream(outcome.response_messages)]
-            result = self.guard.review("".join(parts), risk, fallback_language)
+            draft = getattr(outcome, "approved_reply", None)
+            if draft is None:
+                draft = "".join([token async for token in self.ai.stream(outcome.response_messages)])
+            result = self.guard.review(draft, risk, fallback_language)
             final = result.text
             if result.changed:
                 logger.warning("Output guard adjusted high-risk reply session=%s reasons=%s", session_id, result.reasons)
@@ -127,7 +134,18 @@ class ChatService:
                 exc_info=True,
             )
 
+        # 要点 6：记忆摘要放到回复之后在后台刷新，下一轮直接读缓存，不占首字之前的时间。
+        # 前端以连接关闭为结束信号，所以不能在 done 之后同步等待。
+        self._refresh_brief_later(session_id, getattr(outcome, "reply_language", None) or fallback_language)
+
         yield sse("done", ChatStreamEvent(type="done", sessionId=session_id).model_dump())
+
+    def _refresh_brief_later(self, session_id: str, language: str) -> None:
+        if getattr(getattr(self.agent_harness, "memory", None), "client", None) is None:
+            return  # Redis 不可用时没有地方缓存摘要，ContextAgent 会用确定性压缩结果
+        task = asyncio.create_task(asyncio.to_thread(refresh_memory_brief, self.settings, session_id, language))
+        _BACKGROUND_TASKS.add(task)
+        task.add_done_callback(_BACKGROUND_TASKS.discard)
 
 
 def progress(stage: str) -> str:

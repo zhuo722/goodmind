@@ -68,6 +68,9 @@ class EventDrivenAgentRuntimeService:
             memory=self.memory,
             private_memory=self.private_memory,
             knowledge=self.knowledge,
+            # 在主线程读取 ORM 属性，Agent（包括并行的）只拿纯值。
+            session_public_id=session.public_id,
+            display_name=user.display_name,
         )
         coordinator_agent = CoordinatorAgent(services)
         agents = [
@@ -123,6 +126,7 @@ class EventDrivenAgentRuntimeService:
             collaboration_events=list(board.events),
             collaboration_tasks=list(board.tasks.values()),
             collaboration_artifacts=list(board.artifacts),
+            approved_reply=_approved_reply(board),
         )
 
     def _select_intent(self, board: CollaborationBlackboard) -> IntentType:
@@ -166,6 +170,16 @@ class EventDrivenAgentRuntimeService:
                 detail = f"{detail}; artifact={event.artifact_id}" if detail else f"artifact={event.artifact_id}"
             steps.append(AgentStep(index, event.actor, event.type.value, detail))
         return steps
+
+
+def _approved_reply(board: CollaborationBlackboard) -> str | None:
+    """返回已验收回复对应的、通过安全审核的草稿全文（只有高风险轮次会有）。"""
+    if not board.final_artifact_id:
+        return None
+    for review in reversed(board.artifacts_by_kind("safety_review")):
+        if review.metadata.get("responseArtifactId") == board.final_artifact_id and review.payload.get("approved"):
+            return review.payload.get("finalText")
+    return None
 
 
 def _compact_json(value: Any) -> str:
