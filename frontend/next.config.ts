@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
-const backendOrigin = process.env.BACKEND_ORIGIN ?? "http://127.0.0.1:8080";
+// Rewrites are fixed at build time. Hosting platforms that only expose the private
+// backend address as host:port (e.g. Render's fromService hostport) set BACKEND_HOSTPORT.
+const backendOrigin =
+  process.env.BACKEND_ORIGIN ||
+  (process.env.BACKEND_HOSTPORT ? `http://${process.env.BACKEND_HOSTPORT}` : "http://127.0.0.1:8080");
 
 const nextConfig: NextConfig = {
   agentRules: false,

@@ -105,6 +105,31 @@ docker compose down
 
 不要随意运行 `docker compose down -v`，它会删除 MySQL 和 Redis volume 中的数据。
 
+## 部署到 Render（公网）
+
+仓库根目录的 `render.yaml` 是 Render Blueprint，全部资源都在新加坡区域：
+
+| 资源 | 类型 | 说明 |
+| --- | --- | --- |
+| `goodmind-web` | Web Service（Docker） | 公网入口，Next.js 通过私有网络把 `/api/*` 转发给后端 |
+| `goodmind-api` | Private Service（Docker） | FastAPI 后端，没有公网地址 |
+| `goodmind-db` | Render Postgres | 业务数据；代码同时支持 MySQL（本地）和 Postgres（Render） |
+| `goodmind-kv` | Render Key Value | 短期记忆和记忆摘要缓存 |
+
+部署步骤：
+
+1. 在 Render 控制台选择 **New → Blueprint**，连接这个 GitHub 仓库，选择要部署的分支。
+2. 在审核页确认各资源的套餐和费用；提示输入 `OPENAI_API_KEY` 时填入自己的 key。
+3. 应用后等待构建完成，访问 `goodmind-web` 的 `onrender.com` 地址。
+4. 管理员初始密码由 Render 随机生成，在 `goodmind-api` 的 Environment 页查看 `SEED_ADMIN_PASSWORD`。
+
+生产模式（`APP_ENV=production`）的保护措施：
+
+- 启动前检查配置：Cookie 没有设为 Secure、使用 Mock 模型或数据库仍是默认密码时，拒绝启动；首次启动必须显式提供账号密码，不再使用演示默认值。
+- 免登录体验：学生入口提供“免登录直接开始”，每位访客获得独立的临时账号，访客之间看不到彼此的对话。
+- 费用上限：每个账号每分钟 8 条、每天 150 条，全站每天 1000 条；访客账号每个客户端每小时最多创建 10 个，全站每小时最多 200 个。
+- 登录页只在本地开发环境预填演示账号。
+
 ## 模型配置
 
 首次运行建议在 `.env` 使用 Mock：
