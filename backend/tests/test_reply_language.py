@@ -62,5 +62,28 @@ class MockReplyLanguageTests(unittest.TestCase):
         self.assertEqual(detect_language(reply), "zh")
 
 
+
+class ThinkingSwitchTests(unittest.TestCase):
+    def payload(self, **settings):
+        from app.core.config import Settings
+        from app.services.ai import AiClient
+
+        values = dict(ai_provider="openai", openai_model="deepseek-flash", openai_api_key="x")
+        values.update(settings)
+        return AiClient(Settings(**values))._openai_payload([AiMessage(role="user", content="hi")], stream=False)
+
+    def test_thinking_is_only_disabled_when_configured(self):
+        self.assertNotIn("thinking", self.payload())
+        self.assertEqual(self.payload(openai_disable_thinking=True)["thinking"], {"type": "disabled"})
+
+    def test_judge_keeps_thinking_with_a_larger_budget(self):
+        from app.core.config import Settings
+        from app.response_eval.runner import judge_client
+
+        judge = judge_client(Settings(ai_provider="openai", openai_disable_thinking=True, ai_max_tokens=512))
+        self.assertFalse(judge.settings.openai_disable_thinking)
+        self.assertGreaterEqual(judge.settings.ai_max_tokens, 4096)
+
+
 if __name__ == "__main__":
     unittest.main()

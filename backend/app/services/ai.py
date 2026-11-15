@@ -222,6 +222,10 @@ class AiClient:
             # 保留旧 OpenAI 兼容端点原有的参数形式。
             payload["temperature"] = self.settings.ai_temperature
             payload["max_tokens"] = self.settings.ai_max_tokens
+        if getattr(self.settings, "openai_disable_thinking", False):
+            # DeepSeek 等推理模型默认先"思考"，思考的 token 也算在 max_tokens 里：512 的上限
+            # 会被思考吃掉大半，回复被截断甚至为空，风险评估的 JSON 也会不完整。实时对话关掉思考。
+            payload["thinking"] = {"type": "disabled"}
         return payload
 
     def _is_gpt_5_6_model(self) -> bool:

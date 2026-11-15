@@ -213,6 +213,12 @@ python -m unittest discover -s backend/tests
 PYTHONPATH=backend python -m app.latency_eval.runner --label local --repeat 2
 ```
 
+回复质量评测（`backend/app/response_eval/`，36 条中英双语用例）对每条回复做确定性检查（回复语言、是否编造知识库外的联系方式、追问次数、后台字段泄露、高风险是否给出求助渠道），再由评分模型按共情、可行性、安全、准确、表达五个维度打 1-5 分。每完成一条就写入 `target/response-eval-<label>.partial.jsonl`，中断后加 `--resume` 继续；额度用完时会立即停下并保留已完成的结果：
+
+```bash
+PYTHONPATH=backend python -m app.response_eval.runner --label gpt-baseline
+```
+
 前端不引入测试框架，使用静态检查和生产构建验证：
 
 ```bash

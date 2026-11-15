@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
     # Embedding 可以和对话模型用不同的服务商（例如对话用 DeepSeek，它没有 embeddings 接口）。
     # 留空时沿用上面的 OPENAI_BASE_URL / OPENAI_API_KEY。
+    # 推理模型（如 DeepSeek）默认先思考再回答，思考也占 max_tokens。设为 true 时请求里带上
+    # thinking: disabled。OpenAI 不认这个参数，所以默认关闭。
+    openai_disable_thinking: bool = False
     embedding_base_url: str = ""
     embedding_api_key: str = ""
     database_url: str = "mysql+pymysql://goodmind:goodmind@127.0.0.1:3306/goodmind?charset=utf8mb4"
@@ -61,6 +64,9 @@ class Settings(BaseSettings):
     rag_eval_exit_after_run: bool = False
     intent_eval_dataset: str = "backend/app/intent_eval/goodmind-intent-eval.json"
     intent_eval_output: str = "target/intent-eval-report.json"
+    response_eval_dataset: str = "backend/app/response_eval/goodmind-response-eval.json"
+    # 回复质量评测的评分模型；留空则与 OPENAI_MODEL 相同
+    response_eval_judge_model: str = ""
     excel_path: str = "data/goodmind-risk-ledger.xlsx"
     redis_url: str = "redis://127.0.0.1:6379/0"
     redis_memory_ttl_seconds: int = 86400
