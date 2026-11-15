@@ -3,7 +3,9 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.database import Base, engine
+from urllib.parse import urlsplit
+
+from app.core.database import Base, schema_engine
 from app.core.security import hash_password
 from app.models.entities import UserAccount
 from app.services.knowledge import KnowledgeService
@@ -14,15 +16,45 @@ BUILTIN_KNOWLEDGE_LANGUAGES = ("zh", "en")
 
 def create_schema() -> None:
     # 根据 SQLAlchemy 模型元数据创建尚未存在的数据表。
-    Base.metadata.create_all(bind=engine)
+    # DDL 走直连地址（Neon 建议迁移/建表不经过 PgBouncer），用完即释放临时引擎。
+    ddl_engine = schema_engine()
+    Base.metadata.create_all(bind=ddl_engine)
+    if ddl_engine is not engine_in_use():
+        ddl_engine.dispose()
 
 
 DEV_ADMIN_PASSWORD = "admin123"
 DEV_STUDENT_PASSWORD = "student123"
 
 
+LOCAL_DATABASE_HOSTS = {"localhost", "127.0.0.1", "::1", "mysql", "postgres", "db"}
+
+
+def is_local_database(url: str) -> bool:
+    """SQLite 或本机/本地 compose 里的数据库。远程库（例如 Neon）不算本地。"""
+    if url.startswith("sqlite"):
+        return True
+    return (urlsplit(url).hostname or "") in LOCAL_DATABASE_HOSTS
+
+
+def engine_in_use():
+    from app.core.database import engine
+
+    return engine
+
+
 def seed_passwords(settings) -> tuple[str, str]:
-    """首次启动的账号密码。开发环境沿用演示默认值；production 必须显式配置，且不能是默认值。"""
+    """首次启动的账号密码。开发环境沿用演示默认值；production 必须显式配置，且不能是默认值。
+
+    演示默认值只用于本地数据库：本地 .env 指向远程库（例如 Neon production）时，
+    开发模式也必须显式配置密码，否则 admin123 会被写进线上库，之后正式部署也不会再覆盖它。
+    """
+    if not settings.is_production and not is_local_database(settings.database_url):
+        if not settings.seed_admin_password or not settings.seed_student_password:
+            raise RuntimeError(
+                "DATABASE_URL points at a remote database: set SEED_ADMIN_PASSWORD and SEED_STUDENT_PASSWORD "
+                "instead of using the demo passwords, or use a local database for development"
+            )
     admin = settings.seed_admin_password or ("" if settings.is_production else DEV_ADMIN_PASSWORD)
     student = settings.seed_student_password or ("" if settings.is_production else DEV_STUDENT_PASSWORD)
     if settings.is_production:

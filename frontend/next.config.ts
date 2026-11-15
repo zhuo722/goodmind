@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
 
+// The repo root also has a package.json (Neon config), so pin the app root here;
+// otherwise Next infers the repo root and nests the standalone output one level deeper.
+const appRoot = __dirname;
+
 // Rewrites are fixed at build time. Hosting platforms that only expose the private
 // backend address as host:port (e.g. Render's fromService hostport) set BACKEND_HOSTPORT.
 const backendOrigin =
@@ -11,6 +15,8 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   devIndicators: false,
   output: "standalone",
+  outputFileTracingRoot: appRoot,
+  turbopack: { root: appRoot },
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${backendOrigin}/api/:path*` },

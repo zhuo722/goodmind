@@ -168,5 +168,43 @@ class GlobalChatCapTests(unittest.TestCase):
             limiter.hit("user:99")
 
 
+
+class NeonConnectionTests(unittest.TestCase):
+    POOLED = "postgresql://u:p@ep-x-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+    DIRECT = "postgresql://u:p@ep-x.ap-southeast-1.aws.neon.tech/neondb?sslmode=require"
+
+    def test_pooled_neon_connections_turn_off_automatic_prepared_statements(self):
+        from app.core.database import engine_options
+
+        pooled = engine_options(Settings(database_url=self.POOLED).database_url)
+        direct = engine_options(Settings(database_url=self.DIRECT).database_url)
+
+        self.assertEqual(pooled["connect_args"], {"prepare_threshold": None})
+        self.assertNotIn("connect_args", direct)
+        self.assertTrue(pooled["pool_pre_ping"])
+
+    def test_schema_creation_prefers_the_direct_url(self):
+        settings = Settings(database_url=self.POOLED, database_url_unpooled=self.DIRECT)
+        self.assertIn("ep-x.ap-southeast-1", settings.schema_database_url)
+        self.assertTrue(settings.schema_database_url.startswith("postgresql+psycopg://"))
+        self.assertEqual(Settings(database_url=self.POOLED).schema_database_url, Settings(database_url=self.POOLED).database_url)
+
+    def test_demo_passwords_are_refused_for_a_remote_database_in_development(self):
+        remote = Settings(app_env="development", database_url=self.POOLED, seed_admin_password="", seed_student_password="")
+        with self.assertRaises(RuntimeError):
+            seed_passwords(remote)
+
+        explicit = Settings(app_env="development", database_url=self.POOLED,
+                            seed_admin_password="a-strong-admin-pass", seed_student_password="student-pass")
+        self.assertEqual(seed_passwords(explicit), ("a-strong-admin-pass", "student-pass"))
+
+    def test_local_databases_keep_the_demo_defaults(self):
+        for url in ("sqlite:///./x.db", "mysql+pymysql://goodmind:goodmind@127.0.0.1:13306/goodmind",
+                    "mysql+pymysql://goodmind:goodmind@mysql:3306/goodmind"):
+            with self.subTest(url=url):
+                settings = Settings(app_env="development", database_url=url, seed_admin_password="", seed_student_password="")
+                self.assertEqual(seed_passwords(settings), ("admin123", "student123"))
+
+
 if __name__ == "__main__":
     unittest.main()

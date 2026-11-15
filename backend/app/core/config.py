@@ -111,7 +111,14 @@ class Settings(BaseSettings):
     guest_sessions_per_hour_per_client: int = 10
     guest_sessions_per_hour_total: int = 200
 
-    @field_validator("database_url")
+    # Neon 的直连地址（不经过 PgBouncer）。启动时建表等 DDL 走它；留空则沿用 DATABASE_URL。
+    database_url_unpooled: str = ""
+
+    @property
+    def schema_database_url(self) -> str:
+        return self.database_url_unpooled or self.database_url
+
+    @field_validator("database_url", "database_url_unpooled")
     @classmethod
     def _normalise_database_url(cls, value: str) -> str:
         """托管平台（如 Render）给的是 postgres:// 或 postgresql://，换成 SQLAlchemy 的 psycopg 驱动写法。"""
