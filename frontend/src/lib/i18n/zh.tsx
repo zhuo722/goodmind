@@ -52,6 +52,9 @@ export const zh: Messages = {
     usernameRequired: "请输入用户名",
     password: "密码",
     passwordRequired: "请输入密码",
+    or: "或",
+    guest: "免登录直接开始",
+    guestNote: "会为你创建一个独立的临时空间。请不要透露能识别你身份的信息。",
     submit: "开始对话",
     crisis: (b: (text: string) => ReactNode): ReactNode => (
       <>如果你正处在危险中，请立即拨打 {b("995")}，或联系 SOS {b("1767")} / mindline {b("1771")}（24 小时）。</>
@@ -115,6 +118,7 @@ export const zh: Messages = {
     send: "发送",
     replyFailed: "这次回应没有成功生成，可以再说一次吗？",
     notSent: (detail: string) => `消息没有发出去：${detail}`,
+    slowDown: "消息发得有点快，我跟不上了。先缓一口气，一分钟后再试试。",
     starters: [
       { title: "最近睡不好", note: "躺下后脑子停不下来", text: "我最近压力很大，晚上总是睡不着。" },
       { title: "考试前很慌", note: "心里乱，怎么都静不下来", text: "我感觉很焦虑，考试前完全静不下来。" },

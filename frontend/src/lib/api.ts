@@ -53,6 +53,12 @@ export async function login(username: string, password: string, audience: Audien
   });
 }
 
+/** Start a private, temporary student space without signing in. */
+export async function startGuest(): Promise<Profile> {
+  purgeLegacyCredentials();
+  return apiJson<Profile>("/api/auth/guest", { method: "POST" });
+}
+
 export async function logout(): Promise<void> {
   purgeLegacyCredentials();
   try {

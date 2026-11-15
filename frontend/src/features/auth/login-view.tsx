@@ -10,7 +10,7 @@ import { StatusDot } from "@/components/status-dot";
 import { LanguageToggle } from "@/components/language-toggle";
 import { useI18n } from "@/lib/i18n";
 import { useServiceHealth } from "@/lib/session";
-import { useSignIn, type SignInValues } from "./use-sign-in";
+import { isLocalDemo, useSignIn, type SignInValues } from "./use-sign-in";
 import styles from "./login.module.css";
 
 const demoAccount: SignInValues = { username: "student", password: "student123" };
@@ -19,7 +19,7 @@ const demoAccount: SignInValues = { username: "student", password: "student123" 
 export function LoginView() {
   const t = useI18n();
   const service = useServiceHealth();
-  const { submitting, feedback, signIn } = useSignIn("student");
+  const { submitting, feedback, signIn, continueAsGuest } = useSignIn("student");
 
   return (
     <div className={styles.page}>
@@ -63,7 +63,7 @@ export function LoginView() {
           <Form<SignInValues>
             layout="vertical"
             size="large"
-            initialValues={demoAccount}
+            initialValues={isLocalDemo ? demoAccount : undefined}
             onFinish={signIn}
             requiredMark={false}
             className={styles.form}
@@ -78,6 +78,12 @@ export function LoginView() {
               {t.login.submit}
             </Button>
           </Form>
+
+          <div className={styles.or} aria-hidden="true"><span>{t.login.or}</span></div>
+          <Button className={styles.guest} size="large" block disabled={submitting} onClick={continueAsGuest}>
+            {t.login.guest}
+          </Button>
+          <p className={styles.guestNote}>{t.login.guestNote}</p>
 
           <p className={styles.feedback} data-tone={feedback.tone} aria-live="polite">{feedback.text}</p>
           <p className={styles.crisis}>{t.login.crisis((text) => <strong>{text}</strong>)}</p>

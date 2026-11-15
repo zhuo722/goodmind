@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { consumeSse } from "@/lib/sse";
 import type { ChatStage } from "@/types/api";
@@ -77,7 +77,8 @@ export function useChat(): ChatState {
     } catch (error) {
       failed = true;
       const detail = error instanceof Error ? error.message : t.common.unknownError;
-      patch(assistantId, (item) => ({ ...item, failed: true, content: t.student.notSent(detail) }));
+      const content = error instanceof ApiError && error.status === 429 ? t.student.slowDown : t.student.notSent(detail);
+      patch(assistantId, (item) => ({ ...item, failed: true, content }));
     }
     setStage(null);
     setPhase(failed ? "error" : "idle");

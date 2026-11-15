@@ -7,7 +7,7 @@ import { StatusDot } from "@/components/status-dot";
 import { LanguageToggle } from "@/components/language-toggle";
 import { useI18n } from "@/lib/i18n";
 import { useServiceHealth } from "@/lib/session";
-import { useSignIn, type SignInValues } from "./use-sign-in";
+import { isLocalDemo, useSignIn, type SignInValues } from "./use-sign-in";
 import styles from "./staff-login.module.css";
 
 const demoAccount: SignInValues = { username: "admin", password: "admin123" };
@@ -31,7 +31,7 @@ export function StaffLoginView() {
 
         <Form<SignInValues>
           layout="vertical"
-          initialValues={demoAccount}
+          initialValues={isLocalDemo ? demoAccount : undefined}
           onFinish={signIn}
           requiredMark={false}
           className={styles.form}

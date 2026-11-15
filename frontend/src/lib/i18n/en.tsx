@@ -56,6 +56,9 @@ export const en = {
     password: "Password",
     passwordRequired: "Enter your password",
     submit: "Start a conversation",
+    or: "or",
+    guest: "Continue without signing in",
+    guestNote: "You'll get a private, temporary space. Please don't share details that identify you.",
     crisis: (b: (text: string) => ReactNode): ReactNode => (
       <>In immediate danger? Call {b("995")}, or reach SOS on {b("1767")} or mindline on {b("1771")}, any time of day.</>
     ),
@@ -117,6 +120,7 @@ export const en = {
     send: "Send",
     replyFailed: "I couldn't put together a reply this time. Could you say that again?",
     notSent: (detail: string) => `Message not sent: ${detail}`,
+    slowDown: "You're sending messages faster than I can keep up with. Take a breath and try again in a minute.",
     starters: [
       { title: "I can't sleep", note: "My mind won't switch off at night", text: "I've been really stressed lately and I can't fall asleep at night." },
       { title: "Exams are getting to me", note: "Anxious, can't settle down", text: "I'm so anxious about my exams that I can't calm down." },

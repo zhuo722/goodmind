@@ -2,14 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiError, apiJson, isAdmin, login, type Audience } from "@/lib/api";
+import { ApiError, apiJson, isAdmin, login, startGuest, type Audience } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { Profile } from "@/types/api";
 
 export type { Audience };
 export type SignInValues = { username: string; password: string };
 export type Feedback = { text: string; tone: "idle" | "ok" | "error" };
-type FeedbackKey = "demo" | "checking" | "studentOnly" | "noWorkspace" | "welcome" | "wrong" | "tooMany";
+type FeedbackKey = "idle" | "demo" | "checking" | "studentOnly" | "noWorkspace" | "welcome" | "wrong" | "tooMany";
+
+/** Demo passwords exist only in local development; production seeds its own. */
+export const isLocalDemo = process.env.NODE_ENV === "development";
 type FeedbackState = { key: FeedbackKey } | { key: "error"; message: string | null };
 
 const home = (profile: Profile) => (isAdmin(profile) ? "/admin" : "/student");
@@ -23,7 +26,7 @@ export function useSignIn(audience: Audience) {
   const t = useI18n();
   const router = useRouter();
   const [submitting, setSubmitting] = useState(false);
-  const [state, setState] = useState<FeedbackState>({ key: "demo" });
+  const [state, setState] = useState<FeedbackState>({ key: isLocalDemo ? "demo" : "idle" });
 
   // Already signed in (valid session cookie) on the matching entrance → go straight in.
   useEffect(() => {
@@ -55,8 +58,24 @@ export function useSignIn(audience: Audience) {
     }
   }
 
+  async function continueAsGuest() {
+    setSubmitting(true);
+    setState({ key: "checking" });
+    try {
+      await startGuest();
+      setState({ key: "welcome" });
+      router.push("/student");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 429) setState({ key: "tooMany" });
+      else setState({ key: "error", message: error instanceof Error ? error.message : null });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   // Feedback is stored as a key so it re-renders in the current language.
   const messages: Record<FeedbackKey, Feedback> = {
+    idle: { text: "", tone: "idle" },
     demo: { text: t.signIn.demoFilled, tone: "idle" },
     checking: { text: t.signIn.checking, tone: "idle" },
     welcome: { text: t.signIn.welcome, tone: "ok" },
@@ -69,5 +88,5 @@ export function useSignIn(audience: Audience) {
     ? { text: state.message || t.signIn.wrong, tone: "error" }
     : messages[state.key];
 
-  return { submitting, feedback, signIn };
+  return { submitting, feedback, signIn, continueAsGuest };
 }

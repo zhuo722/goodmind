@@ -7,6 +7,8 @@ export interface Profile {
   username: string;
   displayName: string;
   roles: Authority[];
+  /** A temporary account created for a visitor who chose not to sign in. */
+  guest?: boolean;
 }
 
 export interface HealthStatus {
