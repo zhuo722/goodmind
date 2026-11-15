@@ -9,6 +9,9 @@ from app.models.entities import UserAccount
 from app.services.knowledge import KnowledgeService
 
 
+BUILTIN_KNOWLEDGE_LANGUAGES = ("zh", "en")
+
+
 def create_schema() -> None:
     # 根据 SQLAlchemy 模型元数据创建尚未存在的数据表。
     Base.metadata.create_all(bind=engine)
@@ -36,6 +39,13 @@ def seed_data(db: Session) -> None:
     service = KnowledgeService(db, get_settings())
     # bootstrap.py 位于 app/core，向上一级定位到 app 目录。
     root = Path(__file__).resolve().parents[1]
-    # 按文件名顺序导入 Markdown，保证每次启动的处理顺序稳定。
-    for file in sorted((root / "knowledge").glob("*.md")):
-        service.ensure_source(file.name, file.read_text(encoding="utf-8"))
+    # 内置知识库分中文（zh/）和英文（en/）两套，来源名带语言前缀，例如 en/risk-policy.md。
+    # 按文件名顺序导入，保证每次启动的处理顺序稳定。
+    builtin_names: set[str] = set()
+    for language in BUILTIN_KNOWLEDGE_LANGUAGES:
+        for file in sorted((root / "knowledge" / language).glob("*.md")):
+            builtin_names.add(file.name)
+            service.ensure_source(f"{language}/{file.name}", file.read_text(encoding="utf-8"))
+    # 旧版本以裸文件名（如 risk-policy.md）入库内置文档；迁移到带前缀的来源后删除这些旧记录，
+    # 否则同一篇中文资料会被检索到两次。只删内置文档的同名来源，管理员上传的其他文件不受影响。
+    service.remove_sources(builtin_names)

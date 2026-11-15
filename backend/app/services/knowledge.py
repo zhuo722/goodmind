@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.entities import KnowledgeChunk
+from app.services.language import detect_language
 from app.services.vector_store import FALLBACK_RETRIEVAL_LABEL, PRIMARY_RETRIEVAL_LABEL, ChromaKnowledgeStore
 
 
@@ -96,6 +97,7 @@ class KnowledgeService:
             "hybridVectorWeight": self.settings.knowledge_hybrid_vector_weight,
             "hybridBm25Weight": self.settings.knowledge_hybrid_bm25_weight,
             "rerankEnabled": self.settings.knowledge_rerank_enabled,
+            "languageChunks": self.language_counts(),
             "vectorError": vector_error,
         }
 
@@ -143,8 +145,33 @@ class KnowledgeService:
             text = data.decode("utf-8", errors="ignore")
         return self.ingest(filename, text)
 
-    def retrieve(self, query: str, top_k: int | None = None) -> list[SearchResult]:
-        """同时召回向量和 BM25 候选，融合重排后返回最相关的 top_k 条。"""
+    def remove_sources(self, sources: set[str]) -> int:
+        """删除指定来源的全部切块和向量，返回删除的切块数。"""
+        removed = 0
+        for source in sorted(sources):
+            count = self.db.query(KnowledgeChunk).filter(KnowledgeChunk.source == source).count()
+            if not count:
+                continue
+            self._delete_vector_source(source)
+            self.db.query(KnowledgeChunk).filter(KnowledgeChunk.source == source).delete()
+            removed += count
+        if removed:
+            self.db.commit()
+        return removed
+
+    def language_counts(self) -> dict[str, int]:
+        """按语言统计切块数量，供工作台展示。"""
+        counts = {"zh": 0, "en": 0, "other": 0}
+        for source, content in self.db.query(KnowledgeChunk.source, KnowledgeChunk.content).all():
+            counts[chunk_language(source, content) or "other"] += 1
+        return counts
+
+    def retrieve(self, query: str, top_k: int | None = None, language: str | None = None) -> list[SearchResult]:
+        """同时召回向量和 BM25 候选，融合重排后返回最相关的 top_k 条。
+
+        传入 language 时优先返回同语言资料：异语言资料降权而不是过滤，
+        这样某个话题只有一种语言的资料时仍能兜底，模型再按回复语言转述。
+        """
         top_k = top_k or self.settings.knowledge_top_k
         # 先多召回一些候选，再重排压缩到 top_k，可减少单一检索方式的漏召回。
         candidate_k = self._candidate_k(top_k)
@@ -152,9 +179,11 @@ class KnowledgeService:
         # 主检索使用混合召回：向量负责语义相似，BM25 负责关键词精确匹配，最后本地确定性重排。
         vector_results = self._retrieve_vector(query, candidate_k)
         bm25_results = self._retrieve_bm25(query, candidate_k, chunks)
-        ranked = self._fuse_and_rerank(query, vector_results, bm25_results, top_k)
+        ranked = self._fuse_and_rerank(query, vector_results, bm25_results, candidate_k)
+        if language:
+            ranked = prefer_language(ranked, language)
         if ranked:
-            return self._expand_best(ranked, top_k)
+            return self._expand_best(ranked[:top_k], top_k)
         return []
 
     def _retrieve_bm25(self, query: str, top_k: int, chunks: list[KnowledgeChunk] | None = None) -> list[SearchResult]:
@@ -400,6 +429,30 @@ _bm25_index_retriever: bm25s.BM25 | None = None
 _bm25_index_chunk_ids: list[int] = []
 
 
+# 异语言资料的分数系数。0.6 足以让同语言的相关资料排在前面，
+# 但当同语言资料完全不相关时，高度相关的异语言资料仍能进入结果。
+CROSS_LANGUAGE_PENALTY = 0.6
+
+
+def chunk_language(source: str, content: str = "") -> str | None:
+    """内置资料按来源前缀（zh/、en/）判断语言；上传资料没有前缀时按内容判断。"""
+    prefix, separator, _ = source.partition("/")
+    if separator and prefix in ("zh", "en"):
+        return prefix
+    return detect_language(content)
+
+
+def prefer_language(results: list[SearchResult], language: str) -> list[SearchResult]:
+    """对异语言结果降权后重新排序；语言未知的结果不降权。"""
+    adjusted = []
+    for item in results:
+        item_language = chunk_language(item.source, item.content)
+        factor = CROSS_LANGUAGE_PENALTY if item_language and item_language != language else 1.0
+        adjusted.append(replace_score(item, item.score * factor) if factor != 1.0 else item)
+    adjusted.sort(key=lambda item: item.score, reverse=True)
+    return adjusted
+
+
 def bm25_scores(query: str, chunks: list[KnowledgeChunk]) -> dict[int, float]:
     """为所有知识块计算 BM25 分数，返回 chunk_id 到分数的映射。"""
     query_tokens = tokenize(query)
@@ -510,9 +563,37 @@ def parse_embedding(raw: str | None) -> list[float] | None:
     return [float(item) for item in data]
 
 
+ENGLISH_STOPWORDS = frozenset("""
+a an and are as at be been but by can could did do does doing for from had has have having he her him his how i if in
+into is it its just me more most my no not of on or our out so some such than that the their them then there these
+they this to too up very was we were what when where which who why will with would you your yours i'm i've i'd don't
+can't won't it's that's what's
+""".split())
+
+
+# 轻量英文词干化：去掉常见词尾，让 procrastinating / procrastination、assignments / assignment
+# 归到同一个词根。比 Porter 简单得多，但足够应对心理支持语料里的常见变形。
+_SUFFIXES = ("ings", "ions", "ing", "ion", "ies", "ied", "ed", "s")
+
+
+def stem(word: str) -> str:
+    if len(word) <= 4 or word.isdigit():
+        return word
+    for suffix in _SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            if suffix == "s" and word.endswith("ss"):
+                return word
+            root = word[: -len(suffix)]
+            return root + "y" if suffix in ("ies", "ied") else root
+    return word
+
+
 def tokenize(text: str) -> list[str]:
     """为 BM25 和词法评分生成英文单词、数字、中文单字及中文二元词。"""
     words = re.findall(r"[a-zA-Z0-9_]+|[\u4e00-\u9fff]", text.lower())
+    # 英文去掉 the / and / I 这类停用词和单字母，否则它们会稀释 BM25 分数。
+    words = [word for word in words if not (word.isascii() and (len(word) < 2 or word in ENGLISH_STOPWORDS))]
+    words = [stem(word) if word.isascii() else word for word in words]
     grams = words[:]
     compact = "".join(ch for ch in text.lower() if "\u4e00" <= ch <= "\u9fff")
     # 中文没有天然空格，补充相邻两字组合可提高“考试”“焦虑”等词的匹配能力。

@@ -13,6 +13,7 @@ from app.core.bootstrap import create_schema, seed_data
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.services.knowledge import KnowledgeService
+from app.services.language import detect_language
 
 # 报告时间戳统一用东八区（北京时间），避免和本地时钟对不上。
 CST = timezone(timedelta(hours=8))
@@ -33,21 +34,16 @@ def evaluate() -> dict:
         # 每题都使用与生产检索相同的 top_k 配置。
         results = [evaluate_case(service, case, settings.knowledge_top_k) for case in cases]
         # max(1, ...) 避免空评测集在计算平均值时除零。
-        total = max(1, len(results))
-        hits = [item for item in results if item["hit"]]
-        # 整体指标均为逐题指标的宏平均，每个问题权重相同。
+        # 整体指标均为逐题指标的宏平均，每个问题权重相同；另按语言分别统计。
         report = {
             "createdAt": datetime.now(CST).isoformat(),
             "dataset": settings.rag_eval_dataset,
             "topK": settings.knowledge_top_k,
-            "totalCases": len(results),
-            "recallAtK": sum(item["recallAtK"] for item in results) / total,
-            "precisionAtK": sum(item["precisionAtK"] for item in results) / total,
-            "mrr": sum(item["reciprocalRank"] for item in results) / total,
-            "ndcgAtK": sum(item["ndcgAtK"] for item in results) / total,
-            "hitRate": len(hits) / total,
-            # 只在已命中的问题中统计首个相关结果的平均名次。
-            "averageFirstRelevantRank": sum(item["firstRelevantRank"] for item in hits) / max(1, len(hits)),
+            **aggregate(results),
+            "byLanguage": {
+                language: aggregate([item for item in results if item["language"] == language])
+                for language in sorted({item["language"] for item in results})
+            },
             "results": results,
         }
         # ensure_ascii=False 保留中文可读性，indent=2 便于人工审查单题明细。
@@ -59,9 +55,27 @@ def evaluate() -> dict:
         db.close()
 
 
+def aggregate(results: list[dict]) -> dict:
+    """把逐题结果汇总成宏平均指标。"""
+    total = max(1, len(results))
+    hits = [item for item in results if item["hit"]]
+    return {
+        "totalCases": len(results),
+        "recallAtK": sum(item["recallAtK"] for item in results) / total,
+        "precisionAtK": sum(item["precisionAtK"] for item in results) / total,
+        "mrr": sum(item["reciprocalRank"] for item in results) / total,
+        "ndcgAtK": sum(item["ndcgAtK"] for item in results) / total,
+        "hitRate": len(hits) / total,
+        # 只在已命中的问题中统计首个相关结果的平均名次。
+        "averageFirstRelevantRank": sum(item["firstRelevantRank"] for item in hits) / max(1, len(hits)),
+    }
+
+
 def evaluate_case(service: KnowledgeService, case: dict, top_k: int) -> dict:
     """执行单个问题的 Top-K 检索，标注相关结果并计算单题指标。"""
-    retrieved = service.retrieve(case["question"], top_k)
+    # 与线上一致：按提问语言检索（同语言资料优先）。
+    language = case.get("language") or detect_language(case["question"]) or "en"
+    retrieved = service.retrieve(case["question"], top_k, language=language)
     # 全部转小写，使来源和英文关键词匹配不受大小写影响。
     expected_sources = {source.lower() for source in case.get("expectedSources", [])}
     expected_terms = [term.lower() for term in case.get("expectedTerms", [])]
@@ -88,6 +102,7 @@ def evaluate_case(service: KnowledgeService, case: dict, top_k: int) -> dict:
     hit = first_rank > 0
     return {
         "id": case["id"],
+        "language": language,
         "question": case["question"],
         "expectedSources": case.get("expectedSources", []),
         "expectedTerms": case.get("expectedTerms", []),
@@ -135,3 +150,5 @@ if __name__ == "__main__":
     print("RAG evaluation completed.")
     for key in ["totalCases", "topK", "recallAtK", "precisionAtK", "mrr", "ndcgAtK", "hitRate", "averageFirstRelevantRank"]:
         print(f"{key}={report[key]}")
+    for language, metrics in report["byLanguage"].items():
+        print(f"[{language}] cases={metrics['totalCases']} hitRate={metrics['hitRate']:.3f} mrr={metrics['mrr']:.3f} ndcg={metrics['ndcgAtK']:.3f}")
