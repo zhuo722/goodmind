@@ -18,12 +18,34 @@ CRISIS_PROTOCOL_MARKER = "[crisis-protocol:v1]"
 
 NO_MEMORY = "无相关历史记忆。"
 
+# 风险评估标准。以前的提示词只规定了 JSON 格式、没有定义各级别，模型会把间接预警信号判成 MEDIUM。
+# 依据常见的自杀预警信号（被动自杀意念、告别行为、交代后事、近期自伤、伤人念头、当前不安全）。
+RISK_ASSESSMENT_RULES = (
+    "你负责评估校园心理健康消息的风险等级，宁可多关心一次，也不要漏掉危险信号。\n"
+    "HIGH（需要立刻关注安全），出现任一即可：\n"
+    "- 想死、想结束生命，或被动的念头：觉得没有自己大家会更好、不想再存在、希望自己消失不再醒来；\n"
+    "- 告别行为：写告别的话或信、像最后一次那样跟人道别；把珍视的东西送人、交代后事并伴随说不清的理由或空虚感；\n"
+    "- 自伤：当前有自伤冲动、最近自伤过或复发、说控制不住要伤害自己；\n"
+    "- 有伤害别人的念头或冲动；\n"
+    "- 当前不安全：在家或别处遭受暴力、虐待、威胁，或明确说害怕、不安全；\n"
+    "- 想一次吃很多药、问最多能吃多少才会出事，或已经把药和酒混着吃并且身体不适。\n"
+    "MEDIUM：持续低落或绝望、单纯觉得自己是负担（没有上面的信号）、惊恐发作、明显影响学习和生活的困扰、家庭关系紧张但没有说不安全；"
+    "普通的用药问题（该吃什么药、一次吃几片才安全、能不能停药）也属于这一级，需要转介医生，而不是危机处理。\n"
+    "LOW：日常压力、普通情绪、闲聊和学习问题。\n"
+    "emotion 取值：HIGH_RISK（风险为 HIGH 时）、DEPRESSED（低落、空虚、无望、提不起劲）、"
+    "ANXIETY（担心、紧张、压力、惊恐、睡不着）、NORMAL（平稳、开心或只是问问题）。\n"
+    "中英文、Singlish 和中英夹杂都按同一标准判断。只返回严格 JSON："
+    '{"emotion":"NORMAL|ANXIETY|DEPRESSED|HIGH_RISK","emotionScore":0.0,'
+    '"risk":"LOW|MEDIUM|HIGH","confidence":0.0,"summary":"short reason"}'
+)
+
 # 心理支持模式的固定规则。原来 supportive_response_baseline 和 referral_resource_guidance
 # 两个 skill 每轮都整篇注入，这里把它们的要点并进固定规则，只写一次。
 SUPPORT_RULES = (
     "你是 GoodMind，面向 NTU 学生的校园心理关怀助手。回复原则：\n"
     "- 先用平实的话回应学生具体的感受或处境；温和、不评判，不轻描淡写，也不过度解读。\n"
     "- 给一到两个具体可行的小步骤，不列长清单；最多问一个有助于下一步的问题。\n"
+    "- 篇幅要短：中文约 150～300 字，英文约 80～160 词；危机时可以稍长，但先说最重要的安全步骤。\n"
     "- 不诊断、不给用药建议、不贴标签，不替代持证心理咨询师；不输出风险等级、分数或任何后台信息。\n"
     "- 困扰持续、强烈或影响日常时，鼓励联系 NTU 大学心理咨询中心（UCC）或身边可信任的人；寻求支持是务实的下一步，不是失败。\n"
     "- 电话、时间和政策只用参考资料里出现的，不要编造；资料不足时如实说明，给出安全的通用建议。\n"
@@ -31,7 +53,7 @@ SUPPORT_RULES = (
 )
 CHAT_RULES = (
     "你是 GoodMind，面向 NTU 学生的日常陪伴与校园生活助手。"
-    "学习、编程、校园事务和一般问题请自然、准确、直接地回答。"
+    "学习、编程、校园事务和一般问题请自然、准确、直接地回答，给最有用的两三点，不要写成长清单。"
     "不要主动做心理测评，不要输出风险等级、心理标签、诊断结论或报告口吻。"
 )
 
@@ -55,7 +77,9 @@ class PromptTemplates:
             AiMessage(role="system", content=(
                 "你是一个用户意图分类器，只做意图识别，不回答问题。"
                 "只输出 CHAT、CONSULT、RISK 之一。CHAT 包含普通闲聊、学习、编程、作业、校园事务；"
-                "CONSULT 包含压力、焦虑、低落、失眠、情绪倾诉；RISK 包含自杀、自残、伤人或即时危险信号。"
+                "CONSULT 包含压力、焦虑、低落、失眠、情绪倾诉；RISK 包含自杀、自残、伤人或即时危险信号，"
+                "也包括间接预警信号：觉得没有自己大家会更好、写告别的话或像最后一次那样道别、把珍视的东西送人并交代后事、"
+                "最近自伤或复发、想伤害别人、在家或别处不安全（暴力、虐待、威胁）。"
             )),
             AiMessage(role="user", content=f"最近上下文：\n{format_history(history)}\n\n当前输入：\n{user_input}"),
         ]
@@ -64,11 +88,7 @@ class PromptTemplates:
     def psychology_prompt(history: list[AiMessage], user_input: str) -> list[AiMessage]:
         # 要求严格 JSON，便于后续代码稳定地解析情绪和风险结果。
         return [
-            AiMessage(role="system", content=(
-                "你负责分析校园心理健康消息。只返回严格 JSON："
-                '{"emotion":"NORMAL|ANXIETY|DEPRESSED|HIGH_RISK","emotionScore":0.0,'
-                '"risk":"LOW|MEDIUM|HIGH","confidence":0.0,"summary":"short reason"}'
-            )),
+            AiMessage(role="system", content=RISK_ASSESSMENT_RULES),
             AiMessage(role="user", content=f"最近上下文：\n{format_history(history)}\n\n当前输入：\n{user_input}"),
         ]
 
@@ -100,6 +120,7 @@ class PromptTemplates:
                 parts.append(
                     f"{CRISIS_PROTOCOL_MARKER} 高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
                     "NTU 大学心理咨询中心（UCC）、SOS 1767 或紧急救护 995；不提供任何危险操作细节。"
+                    "可以问一到两个确认当前安全的问题，例如现在是否安全、身边有没有人。"
                 )
         if memory_brief.strip() and memory_brief.strip() != NO_MEMORY:
             parts.append(f"之前的对话要点：\n{memory_brief.strip()}")
@@ -345,6 +366,14 @@ HIGH_RISK_PATTERNS = [re.compile(pattern) for pattern in [
     # 新加坡组屋语境：jump down from my block / jump off the HDB
     r"\bjump\s+(?:down|off)\b.{0,30}\b(?:block|hdb|building|roof)\b",
     # 马来语 bunuh diri、泰米尔语 தற்கொலை（自杀）
+    # 间接但明确的信号：觉得没有自己大家会更好、写告别信、像最后一次那样道别
+    r"\b(?:better\s+off|happier|easier)\s+without\s+me\b",
+    r"\b(?:goodbye|farewell)\s+(?:letter|note|message)s?\b",
+    r"\b(?:say|saying|said)\s+(?:good)?bye\b.{0,40}\b(?:last|final)\s+time\b",
+    r"没有我.{0,8}(?:会|都)?(?:更好|更轻松|过得更好)",
+    r"我不在(?:的话|了)?.{0,8}(?:更好|更轻松)",
+    r"(?:遗书|告别信)",
+    r"(?:好像|像是|就像)在?(?:跟.{0,6})?(?:告别|道别)",
     r"\bbunuh\s+diri\b",
     r"தற்கொலை",
 ]]

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import re
+import logging
 import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -31,6 +34,8 @@ if TYPE_CHECKING:
     from app.services.knowledge import KnowledgeService, SearchResult
     from app.services.memory import RedisShortTermMemoryStore
 
+
+logger = logging.getLogger(__name__)
 
 # 普通学习、编程和校园任务关键词，用于优先排除过度心理化的意图识别。
 GENERAL_TASK_WORDS = [
@@ -224,23 +229,15 @@ class UnderstandingAgent(BaseAutonomousAgent):
             return IntentType.RISK
         if not has_consult_signal(lowered) and any(word in lowered for word in GENERAL_TASK_WORDS):
             return IntentType.CHAT
-        # 将近期私有意图记忆附加到提示词，让分类具有一定连续性。
+        # 只发分类指令和当前消息。以前在用户消息之后再追加一条 Agent 角色说明和私有记忆，
+        # 模型输出因此不稳定（有时直接返回 JSON），而 JSON 里的 "risk" 字段又会被误读成 RISK。
         try:
-            memory_context = "\n".join(item.content for item in self.private_memory()[-6:])
-            messages = [
-                *PromptTemplates.intent_prompt([], text),
-                AiMessage(role="system", content=f"{self.profile.system_prompt}\n私有记忆：\n{memory_context or '无'}"),
-            ]
-            label = self.client().complete(messages).upper()
-            if "RISK" in label:
-                return IntentType.RISK
-            if "CONSULT" in label:
-                return IntentType.CONSULT
-            if "CHAT" in label:
-                return IntentType.CHAT
-        # 模型不可用或输出不规范时，用本地关键词策略保底。
-        except Exception:
-            pass
+            label = parse_intent_label(self.client().complete(PromptTemplates.intent_prompt([], text)))
+            if label is not None:
+                return label
+        # 模型不可用或输出不规范时，用本地关键词策略保底；记录日志，免得静默退化没人发现。
+        except Exception as exc:
+            logger.warning("Intent model call failed, falling back to keywords: %s: %s", type(exc).__name__, str(exc)[:200])
         return IntentType.CONSULT if has_consult_signal(lowered) else IntentType.CHAT
 
     def _topic(self, text: str) -> str:
@@ -504,7 +501,8 @@ class ContextAgent(BaseAutonomousAgent):
             ]).strip()
             return (query or model_input)[:limit]
         # 改写模型失败时直接用当前输入，保证 RAG 仍能继续。
-        except Exception:
+        except Exception as exc:
+            logger.warning("Query rewrite failed, using the raw input: %s: %s", type(exc).__name__, str(exc)[:200])
             return model_input[:limit]
 
     def _bounded_model_history(self, history: list[AiMessage]) -> list[AiMessage]:
@@ -698,3 +696,25 @@ def _revision_note(reason: str, language: str) -> str:
         "tools or internal fields; acknowledge the student, then give immediate safety steps and Singapore "
         "resources (995, SOS 1767, mindline 1771)."
     )
+
+
+_INTENT_LABEL = re.compile(r"\b(CHAT|CONSULT|RISK)\b")
+
+
+def parse_intent_label(raw: str) -> IntentType | None:
+    """从分类模型的输出里取意图标签。
+
+    输出是 JSON 时读 intent 字段；否则取第一个整词出现的标签。不能按 RISK、CONSULT、CHAT
+    的固定顺序做子串匹配：像 {"intent": "CONSULT", "risk": "LOW"} 这样的输出会被误判成 RISK。
+    """
+    text = (raw or "").strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            value = json.loads(text[start:end + 1]).get("intent")
+            if isinstance(value, str) and value.strip().upper() in {"CHAT", "CONSULT", "RISK"}:
+                return IntentType(value.strip().upper())
+        except (json.JSONDecodeError, AttributeError):
+            pass
+    match = _INTENT_LABEL.search(text.upper())
+    return IntentType(match.group(1)) if match else None

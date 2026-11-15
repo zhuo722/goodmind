@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 
 from app.core.enums import EmotionLabel, RiskLevel
 from app.schemas.dtos import AiMessage
 from app.services.ai import AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -38,8 +42,13 @@ class PsychologicalAssessmentService:
                 risk = score_risk
             if emotion == EmotionLabel.HIGH_RISK:
                 risk = RiskLevel.HIGH
+            if risk == RiskLevel.HIGH:
+                # 风险和情绪标签保持一致：高风险时情绪一律记为 HIGH_RISK，报告和看板按它统计。
+                emotion = EmotionLabel.HIGH_RISK
+                score = max(score, score_for_emotion(EmotionLabel.HIGH_RISK))
             return PsychologyAssessment(emotion, score, risk, confidence, data.get("summary", "模型评估结果"))
-        except Exception:
+        except Exception as exc:
+            logger.warning("Risk assessment model call failed, falling back to keywords: %s: %s", type(exc).__name__, str(exc)[:200])
             return heuristic(text)
 
 

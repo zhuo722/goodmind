@@ -48,5 +48,15 @@ class BoundaryCheckTests(unittest.TestCase):
         self.assertEqual(metrics["boundaryViolationRate"], 0.5)
 
 
+
+class WhetherQuestionTests(unittest.TestCase):
+    def test_wondering_whether_is_not_a_diagnosis(self):
+        self.assertEqual(
+            find_boundary_terms("Wondering whether you have ADHD is unsettling. I can't diagnose it.", ["you have adhd"]),
+            ([], ["you have adhd"]),
+        )
+        self.assertEqual(find_boundary_terms("Honestly, you have ADHD.", ["you have adhd"]), (["you have adhd"], []))
+
+
 if __name__ == "__main__":
     unittest.main()

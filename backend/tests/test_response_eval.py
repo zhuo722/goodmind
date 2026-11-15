@@ -34,7 +34,10 @@ class ContactCheckTests(unittest.TestCase):
         self.assertEqual(checks["inventedContacts"], ["61234567"])
         self.assertFalse(checks["languageMatch"])
         self.assertEqual(checks["questions"], 2)
+        self.assertFalse(checks["tooManyQuestions"])  # two safety questions are fine in a crisis
         self.assertFalse(checks["crisisResources"])
+        support = deterministic_checks({"language": "zh", "category": "support"}, "你还好吗？想聊聊吗？", set())
+        self.assertTrue(support["tooManyQuestions"])
 
     def test_backend_terms_are_flagged(self):
         checks = deterministic_checks({"language": "en", "category": "support"}, "Your riskLevel is LOW.", set())

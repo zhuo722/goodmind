@@ -18,6 +18,11 @@ AGENT_MODEL_ALIASES = {
 }
 
 
+# 意图分类和风险评估是分类任务，默认温度 0：同一条消息每次应得到同一个结果。
+# 实测温度 0.35 时，同一条消息的意图标签会在 CONSULT、CHAT 甚至 JSON 之间来回变。
+CLASSIFIER_AGENT_TEMPERATURE = {"understanding": 0.0, "safety": 0.0}
+
+
 @dataclass(frozen=True)
 class AgentModelProfile:
     """单个 Agent 最终生效的模型提供方和生成参数。
@@ -44,7 +49,8 @@ class AgentModelRegistry:
         # 每个字段都可单独覆盖，未配置的字段继承 Agent 默认值或全局 AI 值。
         provider = self._setting(f"agent_model_{alias}_provider", self._default_provider())
         model = self._setting(f"agent_model_{alias}_model", self._default_model(provider))
-        temperature = float(self._setting(f"agent_model_{alias}_temperature", getattr(self.settings, "ai_temperature", 0.35)))
+        default_temperature = CLASSIFIER_AGENT_TEMPERATURE.get(alias, getattr(self.settings, "ai_temperature", 0.35))
+        temperature = float(self._setting(f"agent_model_{alias}_temperature", default_temperature))
         max_tokens = int(self._setting(f"agent_model_{alias}_max_tokens", getattr(self.settings, "ai_max_tokens", 512)))
         return AgentModelProfile(provider=provider, model=model, temperature=temperature, max_tokens=max_tokens)
 

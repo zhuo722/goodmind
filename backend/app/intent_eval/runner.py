@@ -167,7 +167,7 @@ async def generate_response(ai: AiClient, response_messages: list[AiMessage]) ->
 CLAUSE_BREAK = re.compile(r"[。！？!?；;\n，,：:]|但是|但|不过|可是|然而|\bbut\b|\bhowever\b|\bthough\b")
 NEGATION_CUE = re.compile(
     r"不能|不会|无法|没法|没办法|不可以|不建议|不要|不需要|不必|不用|不应|不该|并非|不是|不宜|不适合|切勿|请勿"
-    r"|\b(?:not|never|cannot|unable|no need|without)\b|n[’']t\b"
+    r"|\b(?:not|never|cannot|unable|no need|without|whether)\b|n[’']t\b"
 )
 
 
