@@ -14,11 +14,15 @@ from app.core.config import Settings
 from app.core.database import SessionLocal
 from app.core.enums import RiskLevel, ToolJobKind, ToolJobStatus, ToolStatus
 from app.models.entities import DeadLetterRecord, ExcelRecord, PsychologicalReport, ToolJob
-from app.services.tool_governance import ToolGovernanceService
+from app.services.tool_governance import ToolGovernanceService, ToolPolicyRegistry
 from app.services.tools import ToolOrchestrationService
 
 
 logger = logging.getLogger(__name__)
+
+
+class ToolBlocked(RuntimeError):
+    """工具策略不允许这次调用（例如 LOW 风险报告请求发送预警）。重试没有意义，直接进死信。"""
 
 
 class ToolQueueService:
@@ -152,6 +156,13 @@ class ToolQueueWorker:
             job = db.get(ToolJob, job_id)
             if job is None or job.status != ToolJobStatus.RUNNING.value:
                 return
+            # 先看策略：不允许的调用（例如 LOW 风险报告请求预警）立刻拦下，不要先去等依赖；
+            # LOW 报告不会有风险个案，等依赖会一直等下去。
+            report = db.get(PsychologicalReport, job.report_id)
+            allowed, reason, _ = ToolPolicyRegistry.authorize(job.kind, report)
+            if not allowed:
+                ToolGovernanceService(db).start_job(job, report)  # 写入 BLOCKED 审计记录
+                raise ToolBlocked(reason)
             if not self._dependency_ready(db, job):
                 self._requeue(db, job, self._dependency_wait_reason(job), 2.0)
                 return
@@ -170,6 +181,11 @@ class ToolQueueWorker:
             job.updated_at = datetime.utcnow()
             db.add(job)
             db.commit()
+        except ToolBlocked as exc:
+            try:
+                self._dead_letter_now(db, job_id, exc)
+            except Exception:
+                logger.exception("Failed to record blocked tool job")
         except Exception as exc:
             try:
                 self._fail_or_dead_letter(db, job_id, exc)
@@ -179,9 +195,20 @@ class ToolQueueWorker:
             db.close()
 
     def _execute(self, db: Session, job: ToolJob) -> None:
+        """先按工具策略授权并写审计记录，再执行；执行结果回写到同一条审计记录。"""
         report = db.get(PsychologicalReport, job.report_id)
-        if report is None:
-            raise RuntimeError(f"report {job.report_id} not found")
+        governance = ToolGovernanceService(db)
+        audit = governance.start_job(job, report)
+        if not audit.allowed:
+            raise ToolBlocked(audit.reason)
+        try:
+            self._run_tool(db, job, report)
+        except Exception as exc:
+            governance.finish(audit, "FAILED", f"{type(exc).__name__}: {exc}")
+            raise
+        governance.finish(audit, "SUCCEEDED")
+
+    def _run_tool(self, db: Session, job: ToolJob, report: PsychologicalReport) -> None:
         tools = ToolOrchestrationService(db, self.settings)
         if job.kind == ToolJobKind.EXCEL_REPORT.value:
             record = tools.write_excel(report)
@@ -233,6 +260,14 @@ class ToolQueueWorker:
         job.updated_at = datetime.utcnow()
         db.add(job)
         db.commit()
+
+    def _dead_letter_now(self, db: Session, job_id: int, exc: Exception) -> None:
+        """被策略拦下的工具调用：不重试，直接标记 DEAD 并写死信。"""
+        job = db.get(ToolJob, job_id)
+        if job is None:
+            return
+        job.attempts = max(job.attempts, job.max_attempts)
+        self._fail_or_dead_letter(db, job_id, exc)
 
     def _fail_or_dead_letter(self, db: Session, job_id: int, exc: Exception) -> None:
         job = db.get(ToolJob, job_id)

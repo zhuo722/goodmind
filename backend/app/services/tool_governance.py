@@ -90,11 +90,6 @@ class ToolGovernanceService:
         self.db.refresh(record)
         return record
 
-    def require_allowed(self, job: ToolJob, report: PsychologicalReport | None) -> None:
-        allowed, reason, _ = ToolPolicyRegistry.authorize(job.kind, report)
-        if not allowed:
-            raise RuntimeError(reason)
-
     def finish(self, record: ToolAuditRecord, status: str, reason: str = "", payload: dict[str, Any] | None = None) -> ToolAuditRecord:
         record.status = status
         record.reason = reason or record.reason
