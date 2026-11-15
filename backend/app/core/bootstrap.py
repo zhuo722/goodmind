@@ -17,19 +17,44 @@ def create_schema() -> None:
     Base.metadata.create_all(bind=engine)
 
 
+DEV_ADMIN_PASSWORD = "admin123"
+DEV_STUDENT_PASSWORD = "student123"
+
+
+def seed_passwords(settings) -> tuple[str, str]:
+    """首次启动的账号密码。开发环境沿用演示默认值；production 必须显式配置，且不能是默认值。"""
+    admin = settings.seed_admin_password or ("" if settings.is_production else DEV_ADMIN_PASSWORD)
+    student = settings.seed_student_password or ("" if settings.is_production else DEV_STUDENT_PASSWORD)
+    if settings.is_production:
+        weak = {DEV_ADMIN_PASSWORD, DEV_STUDENT_PASSWORD}
+        if not admin or not student or admin in weak or student in weak:
+            raise RuntimeError("Set SEED_ADMIN_PASSWORD and SEED_STUDENT_PASSWORD (not the demo defaults) before the first production start")
+        if len(admin) < 12:
+            raise RuntimeError("SEED_ADMIN_PASSWORD must be at least 12 characters in production")
+    return admin, student
+
+
+def validate_for_startup(settings) -> None:
+    """production 下发现不安全配置就拒绝启动，而不是带着默认密码上公网。"""
+    problems = settings.startup_problems()
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+
+
 def seed_data(db: Session) -> None:
-    # 仅在用户表为空时创建演示账号，避免重复初始化。
+    # 仅在用户表为空时创建初始账号，避免重复初始化。
     if db.query(UserAccount).count() == 0:
+        admin_password, student_password = seed_passwords(get_settings())
         admin = UserAccount(
             username="admin",
             display_name="Counselor Admin",
-            password_hash=hash_password("admin123"),
+            password_hash=hash_password(admin_password),
         )
         admin.roles = {"ROLE_ADMIN", "ROLE_USER"}
         student = UserAccount(
             username="student",
             display_name="Demo Student",
-            password_hash=hash_password("student123"),
+            password_hash=hash_password(student_password),
         )
         student.roles = {"ROLE_USER"}
         db.add_all([admin, student])

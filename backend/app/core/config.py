@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -95,6 +96,46 @@ class Settings(BaseSettings):
     auth_login_window_seconds: int = 300
     # 同一轮内互不依赖、且不访问请求级数据库会话的 Agent 并行执行
     agent_parallel_enabled: bool = True
+    # 部署环境：production 下启动时会拒绝不安全的配置（见 validate_for_startup）
+    app_env: str = "development"
+    # 首次启动创建的账号密码；production 下必须显式设置，不再使用演示默认值
+    seed_admin_password: str = ""
+    seed_student_password: str = ""
+    # 每个学生账号的聊天频率上限，给模型调用费用兜底；0 表示不限制
+    chat_rate_limit_per_minute: int = 8
+    chat_rate_limit_per_day: int = 150
+    # 全站每天的聊天总上限：访客账号可以无限创建，费用上限必须是全局的
+    chat_rate_limit_global_per_day: int = 1000
+    # 免登录体验：每位访客自动获得一个独立的临时学生账号，彼此看不到对方的对话
+    guest_access_enabled: bool = True
+    guest_sessions_per_hour_per_client: int = 10
+    guest_sessions_per_hour_total: int = 200
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalise_database_url(cls, value: str) -> str:
+        """托管平台（如 Render）给的是 postgres:// 或 postgresql://，换成 SQLAlchemy 的 psycopg 驱动写法。"""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix):]
+        return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.lower() in {"prod", "production"}
+
+    def startup_problems(self) -> list[str]:
+        """production 下不安全的配置项；开发环境返回空列表。"""
+        if not self.is_production:
+            return []
+        problems = []
+        if not self.auth_cookie_secure:
+            problems.append("AUTH_COOKIE_SECURE must be true behind HTTPS")
+        if self.ai_provider == "mock":
+            problems.append("AI_PROVIDER=mock is for local development only")
+        if "goodmind:goodmind@" in self.database_url or "root:root@" in self.database_url:
+            problems.append("DATABASE_URL still uses the default development password")
+        return problems
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

@@ -11,8 +11,9 @@ from app.core.database import get_db
 from app.core.security import current_user, require_admin, session_token_from
 from app.models.entities import UserAccount
 from app.schemas.dtos import KnowledgeIngestRequest, KnowledgeIngestResponse, ChatRequest, LoginRequest, authority
-from app.services.auth import AuthService, InvalidCredentials, TooManyAttempts, WrongAudience
+from app.services.auth import AuthService, GuestAccessDisabled, InvalidCredentials, TooManyAttempts, WrongAudience, is_guest
 from app.services.chat import ChatService
+from app.services.rate_limit import get_chat_limiter
 from app.services.knowledge import KnowledgeService
 from app.services.model_assets import finetuned_model_status
 from app.services.report import ReportService
@@ -32,22 +33,21 @@ def _profile(user: UserAccount) -> dict:
         "username": user.username,
         "displayName": user.display_name,
         "roles": [authority(role) for role in user.roles],
+        "guest": is_guest(user),
     }
 
 
-@router.post("/api/auth/login")
-def login(body: LoginRequest, request: Request, response: Response, db: Annotated[Session, Depends(get_db)]):
-    """校验凭据，签发服务端会话，并写入 HttpOnly Cookie；响应体同时返回 token 供脚本使用。"""
+def _client(request: Request) -> str:
+    # 托管平台在反向代理之后，客户端地址取 X-Forwarded-For 的第一段。这一段可以被客户端伪造，
+    # 所以只用于"尽力而为"的单客户端限流；真正的上限是全站总量（访客创建数、每日聊天数）。
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
     settings = get_settings()
-    client = request.client.host if request.client else "unknown"
-    try:
-        user, token = AuthService(db, settings).login(body.username, body.password, client, body.audience)
-    except TooManyAttempts as exc:
-        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
-    except InvalidCredentials as exc:
-        raise HTTPException(401, "Incorrect username or password") from exc
-    except WrongAudience as exc:
-        raise HTTPException(403, "This account can't sign in here") from exc
     response.set_cookie(
         settings.auth_cookie_name,
         token,
@@ -57,7 +57,35 @@ def login(body: LoginRequest, request: Request, response: Response, db: Annotate
         samesite="lax",
         path="/",
     )
+
+
+@router.post("/api/auth/login")
+def login(body: LoginRequest, request: Request, response: Response, db: Annotated[Session, Depends(get_db)]):
+    """校验凭据，签发服务端会话，并写入 HttpOnly Cookie；响应体同时返回 token 供脚本使用。"""
+    settings = get_settings()
+    try:
+        user, token = AuthService(db, settings).login(body.username, body.password, _client(request), body.audience)
+    except TooManyAttempts as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except InvalidCredentials as exc:
+        raise HTTPException(401, "Incorrect username or password") from exc
+    except WrongAudience as exc:
+        raise HTTPException(403, "This account can't sign in here") from exc
+    _set_session_cookie(response, token)
     return {**_profile(user), "token": token}
+
+
+@router.post("/api/auth/guest")
+def guest(request: Request, response: Response, db: Annotated[Session, Depends(get_db)]):
+    """免登录体验：为这位访客创建独立的临时学生账号，并写入会话 Cookie。"""
+    try:
+        user, token = AuthService(db, get_settings()).start_guest(_client(request))
+    except GuestAccessDisabled as exc:
+        raise HTTPException(404, "Guest access is turned off") from exc
+    except TooManyAttempts as exc:
+        raise HTTPException(429, "Too many guest sessions", headers={"Retry-After": str(exc.retry_after)}) from exc
+    _set_session_cookie(response, token)
+    return _profile(user)
 
 
 @router.post("/api/auth/logout", status_code=204)
@@ -85,7 +113,12 @@ async def chat_stream(
 ):
     if "ROLE_ADMIN" in user.roles:
         raise HTTPException(403, "管理员账号只能查看后台记录，不能发起学生对话。")
-    service = ChatService(db, get_settings())
+    settings = get_settings()
+    try:
+        get_chat_limiter(settings).hit(f"user:{user.id}")
+    except TooManyAttempts as exc:
+        raise HTTPException(429, "Too many messages", headers={"Retry-After": str(exc.retry_after)}) from exc
+    service = ChatService(db, settings)
     return StreamingResponse(
         service.stream_chat(user, request),
         media_type="text/event-stream",

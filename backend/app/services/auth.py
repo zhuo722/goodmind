@@ -24,6 +24,17 @@ class WrongAudience(Exception):
     """凭据正确，但账号不属于这个登录入口（例如在学生入口用工作人员账号）。"""
 
 
+GUEST_PREFIX = "guest-"
+
+
+def is_guest(user: UserAccount) -> bool:
+    return user.username.startswith(GUEST_PREFIX)
+
+
+class GuestAccessDisabled(Exception):
+    pass
+
+
 class TooManyAttempts(Exception):
     def __init__(self, retry_after: int):
         super().__init__(f"Too many failed sign-in attempts. Try again in {retry_after}s.")
@@ -117,6 +128,30 @@ class AuthService:
         if needs_rehash(user.password_hash):
             user.password_hash = hash_password(password)
             self.db.add(user)
+        return user, self._issue(user)
+
+    def start_guest(self, client: str) -> tuple[UserAccount, str]:
+        """为免登录访客创建独立的临时学生账号并签发会话。
+
+        每位访客一个账号，所以访客之间看不到彼此的会话；密码是丢弃的随机值，
+        这个账号只能通过本次签发的会话使用。按客户端限制创建频率，防止刷库。
+        """
+        if not self.settings.guest_access_enabled:
+            raise GuestAccessDisabled()
+        limiter = get_guest_limiter(self.settings)
+        limiter.hit(f"guest|{client}")  # 尽力而为：客户端地址来自可伪造的 X-Forwarded-For
+        limiter.hit("guest|all")  # 硬上限：全站每小时创建的访客账号数
+        user = UserAccount(
+            username=f"{GUEST_PREFIX}{secrets.token_hex(6)}",
+            display_name="Guest",
+            password_hash=hash_password(secrets.token_urlsafe(24)),
+        )
+        user.roles = {"ROLE_USER"}
+        self.db.add(user)
+        self.db.flush()
+        return user, self._issue(user)
+
+    def _issue(self, user: UserAccount) -> str:
         token = secrets.token_urlsafe(32)
         self.db.add(AuthSession(
             token_hash=_digest(token),
@@ -124,7 +159,7 @@ class AuthService:
             expires_at=datetime.utcnow() + timedelta(hours=self.settings.auth_session_ttl_hours),
         ))
         self.db.commit()
-        return user, token
+        return token
 
     def resolve(self, token: str) -> UserAccount | None:
         record = self.db.query(AuthSession).filter(AuthSession.token_hash == _digest(token)).first()
@@ -138,3 +173,30 @@ class AuthService:
             record.revoked_at = datetime.utcnow()
             self.db.add(record)
             self.db.commit()
+
+
+_guest_limiter = None
+
+
+def get_guest_limiter(settings: Settings):
+    """按客户端限制访客账号的创建频率。"""
+    global _guest_limiter
+    if _guest_limiter is None:
+        from app.services.rate_limit import UsageLimiter
+
+        _guest_limiter = _GuestLimiter(
+            UsageLimiter([(settings.guest_sessions_per_hour_per_client, 3600)]),
+            UsageLimiter([(settings.guest_sessions_per_hour_total, 3600)]),
+        )
+    return _guest_limiter
+
+
+class _GuestLimiter:
+    """"guest|all" 走全站上限，其余键走单客户端上限。"""
+
+    def __init__(self, per_client, total):
+        self.per_client = per_client
+        self.total = total
+
+    def hit(self, key: str) -> None:
+        (self.total if key == "guest|all" else self.per_client).hit(key)
