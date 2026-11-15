@@ -2,6 +2,9 @@
 
 GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使用 Next.js App Router，后端使用 FastAPI，并通过事件驱动的多 Agent 协作完成理解、风险审查、上下文检索和回复生成。
 
+> 本项目是以 NTU（南洋理工大学）为场景设计的个人作品集项目，并非 NTU 官方服务，与 NTU 没有隶属或合作关系。
+> *Portfolio project. Not an official NTU service, and not affiliated with or endorsed by NTU.*
+>
 > 本项目不替代持证心理咨询、医疗诊断或紧急救助。默认账号仅用于本地开发。
 
 ## 核心能力
@@ -11,6 +14,7 @@ GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使�
 - 界面：Next.js App Router、Ant Design 6 统一主题和桌面/移动端响应式布局。
 - Agent：`Coordinator`、`Understanding`、`Safety`、`Context`、`Response` 独立协作。
 - 数据：MySQL 保存完整业务数据，Redis 保存短期记忆，Chroma/BM25 提供知识检索。
+- 双语：界面、回复语言和知识库均支持中英文。内置知识库位于 `backend/app/knowledge/zh/` 与 `en/`（各 11 篇），来源名带语言前缀；检索时同语言资料优先，异语言资料降权兜底。回复语言跟随学生输入，判断不出时参考界面语言。
 - 模型：支持 Mock、OpenAI-compatible API（包括 DeepSeek）和 Ollama。
 
 ## 架构与目录
@@ -63,12 +67,14 @@ npm --prefix frontend run dev
 
 访问 <http://127.0.0.1:3000>。Next.js 会把 `/api/*` 和 `/actuator/*` 转发到 `http://127.0.0.1:8080`。
 
-默认账号：
+学生和关怀团队使用两个独立入口，学生主页不会链接到工作台：
 
-```text
-学生：student / student123
-管理员：admin / admin123
-```
+| 入口 | 地址 | 默认账号 |
+| --- | --- | --- |
+| 学生 | <http://127.0.0.1:3000/> | `student / student123` |
+| 关怀团队工作台 | <http://127.0.0.1:3000/admin/login> | `admin / admin123` |
+
+每个入口只接受自己那一类账号；工作人员账号在学生入口登录会被拒绝。
 
 如果脚本没有执行权限：
 
@@ -124,12 +130,19 @@ DeepSeek 同样复用 `openai` Provider：
 AI_PROVIDER=openai
 OPENAI_BASE_URL=https://api.deepseek.com
 OPENAI_API_KEY=your_deepseek_api_key
-OPENAI_MODEL=your_deepseek_model
+OPENAI_MODEL=deepseek-chat
 KNOWLEDGE_VECTOR_ENABLED=false
 KNOWLEDGE_VECTOR_REQUIRED=false
 ```
 
-这里关闭向量检索，是因为当前聊天和 Embedding 共用同一服务配置；系统会自动退回本地 BM25 检索。
+DeepSeek 没有 Embedding 接口，所以这里关闭向量检索，系统会自动退回本地 BM25 检索。如果想保留向量检索，可以把 Embedding 单独指向另一个 OpenAI 兼容服务：
+
+```env
+KNOWLEDGE_VECTOR_ENABLED=true
+EMBEDDING_BASE_URL=https://api.openai.com/v1
+EMBEDDING_API_KEY=your_openai_api_key
+OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+```
 
 Ollama 配置示例：
 
