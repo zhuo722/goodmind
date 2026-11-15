@@ -102,6 +102,19 @@ class BackoffTests(unittest.TestCase):
             with_backoff(call, first_wait=0)
         self.assertEqual(len(calls), 1)
 
+    def test_payment_required_also_stops(self):
+        import httpx
+
+        from app.response_eval.runner import QuotaExhausted, with_backoff
+
+        request = httpx.Request("POST", "https://api.example.com/v1/chat/completions")
+
+        def call():
+            raise httpx.HTTPStatusError("402", request=request, response=httpx.Response(402, request=request))
+
+        with self.assertRaises(QuotaExhausted):
+            with_backoff(call, first_wait=0)
+
     def test_rate_limits_are_retried(self):
         from app.response_eval.runner import with_backoff
 

@@ -75,5 +75,24 @@ class IntentLabelParsingTests(unittest.TestCase):
         self.assertEqual(registry.profile_for("ResponseAgent").temperature, 0.35)
 
 
+
+class ResponseModelRoutingTests(unittest.TestCase):
+    def test_reply_model_can_use_its_own_endpoint(self):
+        from app.core.config import Settings
+        from app.services.agent_models import AgentModelRegistry
+
+        settings = Settings(
+            ai_provider="openai", openai_base_url="https://api.deepseek.com", openai_api_key="ds", openai_model="deepseek-flash",
+            agent_model_response_model="goodmind-4b", agent_model_response_base_url="http://127.0.0.1:18085/v1",
+            agent_model_response_api_key="local",
+        )
+        registry = AgentModelRegistry(settings)
+        reply = registry.client_for("ResponseAgent").settings
+        safety = registry.client_for("SafetyAgent").settings
+
+        self.assertEqual((reply.openai_base_url, reply.openai_model, reply.openai_api_key), ("http://127.0.0.1:18085/v1", "goodmind-4b", "local"))
+        self.assertEqual((safety.openai_base_url, safety.openai_model), ("https://api.deepseek.com", "deepseek-flash"))
+
+
 if __name__ == "__main__":
     unittest.main()

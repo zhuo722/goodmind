@@ -34,6 +34,9 @@ class AgentModelProfile:
     model: str
     temperature: float
     max_tokens: int
+    # 可选：这个 Agent 单独使用的 OpenAI 兼容服务（例如自部署的微调模型），留空沿用全局配置。
+    base_url: str = ""
+    api_key: str = ""
 
 
 class AgentModelRegistry:
@@ -52,7 +55,14 @@ class AgentModelRegistry:
         default_temperature = CLASSIFIER_AGENT_TEMPERATURE.get(alias, getattr(self.settings, "ai_temperature", 0.35))
         temperature = float(self._setting(f"agent_model_{alias}_temperature", default_temperature))
         max_tokens = int(self._setting(f"agent_model_{alias}_max_tokens", getattr(self.settings, "ai_max_tokens", 512)))
-        return AgentModelProfile(provider=provider, model=model, temperature=temperature, max_tokens=max_tokens)
+        return AgentModelProfile(
+            provider=provider,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            base_url=str(self._setting(f"agent_model_{alias}_base_url", "")),
+            api_key=str(self._setting(f"agent_model_{alias}_api_key", "")),
+        )
 
     def client_for(self, agent_name: str) -> AiClient:
         """为指定 Agent 构建独立 AiClient，而不修改全局 Settings。"""
@@ -65,6 +75,9 @@ class AgentModelRegistry:
         # AiClient 会根据 provider 读取对应的模型字段。
         if profile.provider == "openai":
             settings.openai_model = profile.model
+            if profile.base_url:
+                settings.openai_base_url = profile.base_url
+                settings.openai_api_key = profile.api_key or settings.openai_api_key
         else:
             settings.ollama_model = profile.model
         return AiClient(settings)

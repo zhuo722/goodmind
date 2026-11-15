@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
     # Embedding 可以和对话模型用不同的服务商（例如对话用 DeepSeek，它没有 embeddings 接口）。
     # 留空时沿用上面的 OPENAI_BASE_URL / OPENAI_API_KEY。
+    # 最终回复单独走一个 OpenAI 兼容服务（例如部署在自己服务器上的微调模型）；留空沿用全局配置。
+    agent_model_response_base_url: str = ""
+    agent_model_response_api_key: str = ""
     # 推理模型（如 DeepSeek）默认先思考再回答，思考也占 max_tokens。设为 true 时请求里带上
     # thinking: disabled。OpenAI 不认这个参数，所以默认关闭。
     openai_disable_thinking: bool = False

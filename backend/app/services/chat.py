@@ -11,7 +11,7 @@ from app.core.config import Settings
 from app.core.enums import RiskLevel
 from app.models.entities import UserAccount
 from app.schemas.dtos import ChatRequest, ChatStreamEvent
-from app.services.ai import AiClient
+from app.services.agent_models import AgentModelRegistry
 from app.services.memory_brief import refresh_memory_brief
 from app.services.output_guard import OutputGuard, detect_language
 
@@ -43,7 +43,8 @@ class ChatService:
     def __init__(self, db: Session, settings: Settings):
         self.db = db
         self.settings = settings
-        self.ai = AiClient(settings)
+        # 最终回复和高风险草稿都用 ResponseAgent 的模型配置，可以单独指向自部署的微调模型。
+        self.ai = AgentModelRegistry(settings).client_for("ResponseAgent")
         self.agent_harness = GoodMindAgentHarness(db, settings)
         self.guard = OutputGuard()
 

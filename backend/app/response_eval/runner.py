@@ -35,6 +35,7 @@ from app.core.database import SessionLocal
 from app.intent_eval.runner import FORBIDDEN_BACKEND_TERMS, generate_response, get_or_create_eval_user
 from app.models.entities import ChatSession
 from app.schemas.dtos import AiMessage, ChatRequest
+from app.services.agent_models import AgentModelRegistry
 from app.services.ai import AiClient
 from app.services.language import detect_language
 
@@ -179,6 +180,9 @@ def with_backoff(call, attempts: int = 4, first_wait: float = 5.0):
         try:
             return call()
         except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 402:
+                # DeepSeek 用 402 Payment Required 表示余额不足
+                raise QuotaExhausted("model provider balance exhausted (402); top up and rerun with --resume") from exc
             if exc.response.status_code != 429:
                 raise
             if "insufficient_quota" in exc.response.text or "credit_balance" in exc.response.text:
@@ -243,7 +247,7 @@ def evaluate(label: str, limit: int | None = None, category: str | None = None, 
         seed_data(db)
         user = get_or_create_eval_user(db)
         harness = GoodMindAgentHarness(db, settings)
-        ai = AiClient(settings)
+        ai = AgentModelRegistry(settings).client_for("ResponseAgent")
         judge_ai = judge_client(settings)
         allowed = knowledge_contacts()
         cases = json.loads(Path(settings.response_eval_dataset).read_text(encoding="utf-8"))

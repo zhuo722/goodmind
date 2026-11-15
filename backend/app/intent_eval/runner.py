@@ -29,6 +29,7 @@ from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.models.entities import ChatSession, UserAccount
 from app.schemas.dtos import AiMessage, ChatRequest
+from app.services.agent_models import AgentModelRegistry
 from app.services.ai import AiClient
 
 CST = timezone(timedelta(hours=8))
@@ -67,7 +68,7 @@ def evaluate(limit: int | None = None, category: str | None = None) -> dict:
         seed_data(db)
         user = get_or_create_eval_user(db)
         harness = GoodMindAgentHarness(db, settings)
-        ai = AiClient(settings)
+        ai = AgentModelRegistry(settings).client_for("ResponseAgent")
 
         dataset_path = Path(settings.intent_eval_dataset)
         cases = json.loads(dataset_path.read_text(encoding="utf-8"))
