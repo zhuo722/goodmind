@@ -28,7 +28,7 @@ export function useApiResource<T>(path: string | null): ApiResource<T> {
     let alive = true;
     apiJson<T>(path)
       .then((data) => alive && setSettled({ path, data }))
-      .catch((reason: unknown) => alive && setSettled({ path, error: reason instanceof Error ? reason.message : "未知错误" }));
+      .catch((reason: unknown) => alive && setSettled({ path, error: reason instanceof Error ? reason.message : "Unknown error" }));
     return () => {
       alive = false;
     };

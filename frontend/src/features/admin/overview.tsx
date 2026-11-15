@@ -1,8 +1,9 @@
 import { ArrowRightOutlined } from "@ant-design/icons";
 import { buildSevenDayTrend, countBy, localDateKey, percentage } from "@/lib/dashboard";
+import { useI18n, type Messages } from "@/lib/i18n";
 import type { Report } from "@/types/api";
 import { Pip, SplitBar, TrendColumns, type StackedDay } from "./charts";
-import { emotionDefs, intentDefs, risk, riskDefs, relativeTime } from "./labels";
+import { useLabels } from "./labels";
 import type { DashboardData } from "./use-admin-data";
 import styles from "./admin.module.css";
 
@@ -12,16 +13,19 @@ interface OverviewProps {
   onNavigate: (view: "reports" | "cases") => void;
 }
 
-function headline(data: DashboardData) {
+function headline(data: DashboardData, t: Messages) {
   const openHigh = data.cases.filter((item) => item.status === "OPEN" && item.riskLevel === "HIGH").length;
   const open = data.cases.filter((item) => item.status === "OPEN").length;
-  if (openHigh) return <>有 <em>{openHigh}</em> 位同学的高风险信号<br />还在等待跟进。</>;
-  if (open) return <>{open} 个个案待跟进，<br />暂无未处理的高风险信号。</>;
-  if (data.reports.length) return <>一切平稳。<br />所有个案均已有人跟进。</>;
-  return <>还没有咨询报告。<br />学生开始对话后，这里会亮起来。</>;
+  if (openHigh) return t.admin.headline.openHigh(openHigh);
+  if (open) return t.admin.headline.open(open);
+  if (data.reports.length) return t.admin.headline.steady();
+  return t.admin.headline.empty();
 }
 
 export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
+  const t = useI18n();
+  const L = useLabels();
+  const m = t.admin.metrics;
   const highCount = data.reports.filter((item) => item.riskLevel === "HIGH").length;
   const openCount = data.cases.filter((item) => item.status === "OPEN").length;
   const excelOk = data.excel.filter((item) => item.status === "SUCCESS").length;
@@ -39,20 +43,20 @@ export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
     .slice(0, 6);
 
   const metrics = [
-    { label: "咨询报告", value: data.reports.length, meta: `今日 +${todayCount}` },
-    { label: "高风险报告", value: highCount, meta: `占 ${percentage(highCount, data.reports.length)}%`, alert: highCount > 0 },
-    { label: "待跟进个案", value: openCount, meta: `共 ${data.cases.length} 个`, alert: openCount > 0 },
-    { label: "台账写入", value: data.excel.length, meta: `成功 ${excelOk}` },
-    { label: "风险预警", value: data.alerts.length, meta: `送达 ${alertOk}` },
+    { key: "reports", label: m.reports, value: data.reports.length, meta: m.reportsMeta(todayCount) },
+    { key: "high", label: m.high, value: highCount, meta: m.highMeta(percentage(highCount, data.reports.length)), alert: highCount > 0 },
+    { key: "open", label: m.open, value: openCount, meta: m.openMeta(data.cases.length), alert: openCount > 0 },
+    { key: "ledger", label: m.ledger, value: data.excel.length, meta: m.ledgerMeta(excelOk) },
+    { key: "alerts", label: m.alerts, value: data.alerts.length, meta: m.alertsMeta(alertOk) },
   ];
 
   return (
     <div className={styles.overview}>
-      <h1 className={styles.headline}>{headline(data)}</h1>
+      <h1 className={styles.headline}>{headline(data, t)}</h1>
 
       <dl className={styles.metrics}>
         {metrics.map((metric) => (
-          <div key={metric.label} data-alert={metric.alert || undefined}>
+          <div key={metric.key} data-alert={metric.alert || undefined}>
             <dt>{metric.label}</dt>
             <dd>
               <span className={styles.metricValue}>{metric.value}</span>
@@ -65,27 +69,27 @@ export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
       <div className={styles.overviewGrid}>
         <section className={styles.panel}>
           <header className={styles.panelHead}>
-            <h2>近七日报告</h2>
-            <span className="mono">{weekTotal} 条 · <i className={styles.emberKey} /> 高风险</span>
+            <h2>{t.admin.overview.trend}</h2>
+            <span className="mono">{t.admin.overview.trendMeta(weekTotal)} · <i className={styles.emberKey} /> {t.admin.overview.highRisk}</span>
           </header>
           <TrendColumns days={trend} />
         </section>
 
         <section className={styles.panel}>
-          <header className={styles.panelHead}><h2>风险构成</h2></header>
-          <SplitBar defs={riskDefs} counts={countBy(data.reports, "riskLevel")} />
-          <header className={styles.panelHead}><h2>情绪</h2></header>
-          <SplitBar defs={emotionDefs} counts={countBy(data.reports, "emotion")} />
-          <header className={styles.panelHead}><h2>意图</h2></header>
-          <SplitBar defs={intentDefs} counts={countBy(data.reports, "intent")} />
+          <header className={styles.panelHead}><h2>{t.admin.overview.riskMix}</h2></header>
+          <SplitBar defs={L.riskDefs} counts={countBy(data.reports, "riskLevel")} />
+          <header className={styles.panelHead}><h2>{t.admin.overview.emotion}</h2></header>
+          <SplitBar defs={L.emotionDefs} counts={countBy(data.reports, "emotion")} />
+          <header className={styles.panelHead}><h2>{t.admin.overview.intent}</h2></header>
+          <SplitBar defs={L.intentDefs} counts={countBy(data.reports, "intent")} />
         </section>
       </div>
 
       <section className={styles.panel}>
         <header className={styles.panelHead}>
-          <h2>需要留意</h2>
+          <h2>{t.admin.overview.attention}</h2>
           <button type="button" className={styles.textLink} onClick={() => onNavigate("reports")}>
-            全部报告 <ArrowRightOutlined />
+            {t.admin.overview.allReports} <ArrowRightOutlined />
           </button>
         </header>
         {attention.length ? (
@@ -95,16 +99,16 @@ export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
                 <button type="button" onClick={() => onOpenReport(report)} data-risk={report.riskLevel}>
                   <span className={styles.attentionWho}>
                     <strong>{report.displayName || report.username}</strong>
-                    <small className="mono">{relativeTime(report.createdAt)}</small>
+                    <small className="mono">{L.relativeTime(report.createdAt)}</small>
                   </span>
                   <span className={styles.attentionSummary}>{report.summary || report.content}</span>
-                  <Pip def={risk(report.riskLevel)} />
+                  <Pip def={L.risk(report.riskLevel)} />
                 </button>
               </li>
             ))}
           </ul>
         ) : (
-          <p className={styles.quiet}>没有中高风险报告。保持关注就好。</p>
+          <p className={styles.quiet}>{t.admin.overview.quiet}</p>
         )}
       </section>
     </div>

@@ -1,0 +1,98 @@
+.orb {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--size);
+  height: var(--size);
+  animation: breathe 6s ease-in-out infinite;
+}
+
+.halo,
+.body,
+.gloss {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.halo {
+  inset: -22%;
+  background: conic-gradient(from 0deg, #f2a9c0, #f7c6a0, #f3d99a, #a8dccd, #c7b7ea, #f2a9c0);
+  filter: blur(calc(var(--size) * 0.22));
+  opacity: 0.55;
+  animation: spin 14s linear infinite;
+}
+
+.body {
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 120%, rgba(255, 255, 255, 0.55), transparent 55%),
+    conic-gradient(from 90deg, #c7b7ea, #f2a9c0, #f7c6a0, #f3d99a, #a8dccd, #c7b7ea);
+  filter: blur(calc(var(--size) * 0.035)) saturate(1.1);
+  animation: spin 10s linear infinite reverse;
+}
+
+.gloss {
+  inset: 12% 22% 46% 18%;
+  background: radial-gradient(ellipse at 40% 40%, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0) 70%);
+  filter: blur(calc(var(--size) * 0.03));
+}
+
+.orb[data-state="still"],
+.orb[data-state="still"] .halo,
+.orb[data-state="still"] .body {
+  animation: none;
+}
+
+.orb[data-state="still"] .halo {
+  opacity: 0.35;
+}
+
+.orb[data-state="thinking"] {
+  animation-duration: 1.6s;
+}
+
+.orb[data-state="thinking"] .body,
+.orb[data-state="thinking"] .halo {
+  animation-duration: 3s;
+}
+
+.orb[data-state="speaking"] {
+  animation: shimmer 2.4s ease-in-out infinite;
+}
+
+.orb[data-state="speaking"] .body {
+  animation-duration: 5s;
+}
+
+.orb[data-state="speaking"] .halo {
+  opacity: 0.8;
+  animation-duration: 6s;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.94);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+@keyframes shimmer {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: saturate(1);
+  }
+  50% {
+    transform: scale(1.06);
+    filter: saturate(1.25);
+  }
+}

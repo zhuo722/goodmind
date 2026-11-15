@@ -1,6 +1,7 @@
 import type { RiskCase } from "@/types/api";
 import { Pip } from "./charts";
-import { caseStatus, caseStatusDefs, relativeTime, risk, toneColor } from "./labels";
+import { useI18n } from "@/lib/i18n";
+import { toneColor, useLabels } from "./labels";
 import styles from "./admin.module.css";
 
 interface CasesViewProps {
@@ -10,11 +11,13 @@ interface CasesViewProps {
 
 /** Board grouped by follow-up status; unknown statuses get their own trailing column. */
 export function CasesView({ cases, onOpen }: CasesViewProps) {
-  const known = new Set(caseStatusDefs.map((def) => def.key));
+  const t = useI18n();
+  const L = useLabels();
+  const known = new Set(L.caseStatusDefs.map((def) => def.key));
   const extra = [...new Set(cases.map((item) => item.status).filter((status) => !known.has(status)))];
-  const columns = [...caseStatusDefs, ...extra.map((status) => caseStatus(status))];
+  const columns = [...L.caseStatusDefs, ...extra.map((status) => L.caseStatus(status))];
 
-  if (!cases.length) return <p className={styles.quiet}>还没有风险个案。高风险对话会自动在这里建档。</p>;
+  if (!cases.length) return <p className={styles.quiet}>{t.admin.cases.none}</p>;
 
   return (
     <div className={styles.board}>
@@ -30,16 +33,16 @@ export function CasesView({ cases, onOpen }: CasesViewProps) {
             {items.length ? items.map((item) => (
               <button key={item.id} type="button" className={styles.caseCard} onClick={() => onOpen(item)}>
                 <span className={styles.caseTop}>
-                  <span className="mono">个案 #{item.id}</span>
-                  <Pip def={risk(item.riskLevel)} />
+                  <span className="mono">{t.admin.cases.caseNo(item.id)}</span>
+                  <Pip def={L.risk(item.riskLevel)} />
                 </span>
                 <span className={styles.caseSummary}>{item.summary}</span>
                 <span className={styles.caseFoot}>
-                  <span>{item.owner || "未分配"}</span>
-                  <span className="mono">{relativeTime(item.updatedAt)}</span>
+                  <span>{item.owner || t.admin.cases.unassigned}</span>
+                  <span className="mono">{L.relativeTime(item.updatedAt)}</span>
                 </span>
               </button>
-            )) : <p className={styles.columnEmpty}>暂无</p>}
+            )) : <p className={styles.columnEmpty}>{t.admin.cases.empty}</p>}
           </section>
         );
       })}

@@ -1,39 +1,51 @@
 /*
  * GoodMind design tokens.
- * Palette: warm paper + forest ink, with ember reserved for risk and urgency.
- * Component styles live next to their components as CSS Modules.
+ * Warm cream + charcoal, with a pastel aurora as the brand signature.
+ * Ember is reserved for risk and urgency. Component styles live in CSS Modules.
  */
 :root {
-  --paper: #f3eee4;
-  --paper-deep: #e9e1d2;
-  --paper-raised: #fbf8f2;
-  --ink: #1c2321;
-  --ink-soft: #4a524e;
-  --ink-mute: #858a82;
-  --line: rgba(28, 35, 33, 0.12);
-  --line-strong: rgba(28, 35, 33, 0.22);
+  --paper: #f3ebe1;
+  --paper-deep: #e9dfd2;
+  --paper-raised: #fcf8f3;
+  --ink: #2a2421;
+  --ink-soft: #5c534d;
+  --ink-mute: #978c84;
+  --line: rgba(42, 36, 33, 0.1);
+  --line-strong: rgba(42, 36, 33, 0.2);
 
-  --forest: #2f4a3f;
-  --forest-deep: #1f332b;
-  --moss: #6e8b6b;
-  --ochre: #b8862f;
-  --ember: #c2502e;
-  --sky: #5e7c8c;
-  --plum: #8a6680;
+  /* primary actions: warm charcoal */
+  --accent: #2a2421;
+  --accent-deep: #1b1715;
+  --accent-wash: rgba(42, 36, 33, 0.06);
 
-  --forest-wash: rgba(47, 74, 63, 0.08);
-  --ember-wash: rgba(194, 80, 46, 0.1);
-  --ochre-wash: rgba(184, 134, 47, 0.12);
-  --moss-wash: rgba(110, 139, 107, 0.14);
+  --moss: #7a9a86;
+  --ochre: #c69142;
+  --ember: #d0603f;
+  --sky: #7ea4b4;
+  --plum: #a17ea8;
 
+  --ember-wash: rgba(208, 96, 63, 0.1);
+  --ochre-wash: rgba(198, 145, 66, 0.12);
+  --moss-wash: rgba(122, 154, 134, 0.16);
+
+  /* aurora */
+  --aura-rose: #f2a9c0;
+  --aura-peach: #f7c6a0;
+  --aura-sun: #f3d99a;
+  --aura-mint: #a8dccd;
+  --aura-lilac: #c7b7ea;
+  --iridescent: linear-gradient(100deg, var(--aura-lilac), var(--aura-rose) 30%, var(--aura-peach) 52%, var(--aura-sun) 70%, var(--aura-mint));
+
+  /* Headings: Instrument Serif for Latin, Source Han Serif (Noto Serif SC) for Chinese. */
   --font-display: "Instrument Serif", "Noto Serif SC Variable", "Songti SC", serif;
-  --font-serif-cn: "Noto Serif SC Variable", "Songti SC", serif;
-  --font-sans: "Instrument Sans Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-display-cn: "Instrument Serif", "Noto Serif SC Variable", "Songti SC", serif;
+  /* UI and body: Instrument Sans + Source Han Sans, so Chinese looks the same on macOS and Windows. */
+  --font-sans: "Instrument Sans Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", monospace;
 
-  --radius-s: 6px;
-  --radius-m: 12px;
-  --radius-l: 22px;
+  --radius-s: 8px;
+  --radius-m: 16px;
+  --radius-l: 28px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -81,11 +93,16 @@ h2,
 h3,
 h4 {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-display-cn);
   font-weight: 500;
   font-synthesis: none;
   letter-spacing: -0.01em;
   line-height: 1.15;
+}
+
+/* Chinese headings: no negative Latin tracking, slightly more air between characters */
+html:lang(zh-CN) :is(h1, h2, h3, h4) {
+  letter-spacing: 0.01em;
 }
 
 p {
@@ -99,11 +116,11 @@ button {
 
 ::selection {
   color: var(--paper-raised);
-  background: var(--forest);
+  background: var(--accent);
 }
 
 :focus-visible {
-  outline: 2px solid var(--forest);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 

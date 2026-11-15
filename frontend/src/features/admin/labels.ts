@@ -1,3 +1,8 @@
+"use client";
+
+import { useMemo } from "react";
+import { useI18n, type Messages } from "@/lib/i18n";
+
 export type Tone = "ember" | "ochre" | "moss" | "sky" | "plum" | "ink";
 
 export interface LabelDef {
@@ -15,76 +20,64 @@ export const toneColor: Record<Tone, string> = {
   ink: "var(--ink-mute)",
 };
 
-export const riskDefs: LabelDef[] = [
-  { key: "HIGH", label: "高风险", tone: "ember" },
-  { key: "MEDIUM", label: "中风险", tone: "ochre" },
-  { key: "LOW", label: "低风险", tone: "moss" },
-];
+const tones = {
+  risk: { HIGH: "ember", MEDIUM: "ochre", LOW: "moss" },
+  emotion: { NORMAL: "moss", ANXIETY: "ochre", DEPRESSED: "plum", HIGH_RISK: "ember" },
+  intent: { CHAT: "sky", CONSULT: "plum", RISK: "ember" },
+  caseStatus: { OPEN: "ember", ALERT_SENT: "ochre", ACKNOWLEDGED: "moss" },
+  toolStatus: { SUCCESS: "moss", FAILED: "ember", PENDING: "ochre", RUNNING: "sky" },
+} satisfies Record<string, Record<string, Tone>>;
 
-export const emotionDefs: LabelDef[] = [
-  { key: "NORMAL", label: "平稳", tone: "moss" },
-  { key: "ANXIETY", label: "焦虑", tone: "ochre" },
-  { key: "DEPRESSED", label: "低落", tone: "plum" },
-  { key: "HIGH_RISK", label: "高危", tone: "ember" },
-];
+type Group = keyof typeof tones;
 
-export const intentDefs: LabelDef[] = [
-  { key: "CHAT", label: "日常交流", tone: "sky" },
-  { key: "CONSULT", label: "心理咨询", tone: "plum" },
-  { key: "RISK", label: "风险干预", tone: "ember" },
-];
+function buildLabels(t: Messages) {
+  const L = t.admin.labels;
+  const defs = (group: Group): LabelDef[] =>
+    Object.entries(tones[group]).map(([key, tone]) => ({ key, tone, label: (L[group] as Record<string, string>)[key] }));
+  const find = (group: Group, key?: string): LabelDef => {
+    const normalized = (key || "").toUpperCase();
+    return defs(group).find((item) => item.key === normalized) ?? { key: normalized, label: key || L.unknown, tone: "ink" };
+  };
 
-export const caseStatusDefs: LabelDef[] = [
-  { key: "OPEN", label: "待跟进", tone: "ember" },
-  { key: "ALERT_SENT", label: "已预警", tone: "ochre" },
-  { key: "ACKNOWLEDGED", label: "已确认", tone: "moss" },
-];
+  const time = (date: Date) => date.toLocaleTimeString(t.dateLocale, { hour: "2-digit", minute: "2-digit" });
+  const shortTime = (value?: string): string => {
+    if (!value) return "";
+    const date = new Date(value);
+    const sameDay = date.toDateString() === new Date().toDateString();
+    return sameDay ? time(date) : `${date.toLocaleDateString(t.dateLocale, { month: "short", day: "numeric" })} ${time(date)}`;
+  };
 
-const toolStatusDefs: LabelDef[] = [
-  { key: "SUCCESS", label: "成功", tone: "moss" },
-  { key: "FAILED", label: "失败", tone: "ember" },
-  { key: "PENDING", label: "排队中", tone: "ochre" },
-  { key: "RUNNING", label: "执行中", tone: "sky" },
-];
-
-function find(defs: LabelDef[], key?: string): LabelDef {
-  const normalized = (key || "").toUpperCase();
-  return defs.find((item) => item.key === normalized) ?? { key: normalized, label: key || "未知", tone: "ink" };
+  return {
+    riskDefs: defs("risk"),
+    emotionDefs: defs("emotion"),
+    intentDefs: defs("intent"),
+    caseStatusDefs: defs("caseStatus"),
+    risk: (key?: string) => find("risk", key),
+    emotion: (key?: string) => find("emotion", key),
+    intent: (key?: string) => find("intent", key),
+    caseStatus: (key?: string) => find("caseStatus", key),
+    toolStatus: (key?: string) => find("toolStatus", key),
+    roleLabel: (role?: string) => L.role[(role || "").toUpperCase()] || role || L.unknown,
+    time,
+    shortTime,
+    fullTime: (value?: string) => (value ? new Date(value).toLocaleString(t.dateLocale, { hour12: false }) : ""),
+    relativeTime: (value?: string): string => {
+      if (!value) return "";
+      const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+      if (minutes < 1) return L.justNow;
+      if (minutes < 60) return L.minutesAgo(minutes);
+      const hours = Math.round(minutes / 60);
+      if (hours < 24) return L.hoursAgo(hours);
+      const days = Math.round(hours / 24);
+      return days < 30 ? L.daysAgo(days) : shortTime(value);
+    },
+  };
 }
 
-export const risk = (key?: string) => find(riskDefs, key);
-export const emotion = (key?: string) => find(emotionDefs, key);
-export const intent = (key?: string) => find(intentDefs, key);
-export const caseStatus = (key?: string) => find(caseStatusDefs, key);
-export const toolStatus = (key?: string) => find(toolStatusDefs, key);
+export type Labels = ReturnType<typeof buildLabels>;
 
-export function roleLabel(role?: string): string {
-  const labels: Record<string, string> = { USER: "学生", ASSISTANT: "GoodMind", SYSTEM: "系统" };
-  return labels[(role || "").toUpperCase()] || role || "未知";
-}
-
-export function shortTime(value?: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
-  return sameDay
-    ? date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) +
-        " " + date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-}
-
-export function fullTime(value?: string): string {
-  return value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "";
-}
-
-export function relativeTime(value?: string): string {
-  if (!value) return "";
-  const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.round(hours / 24);
-  return days < 30 ? `${days} 天前` : shortTime(value);
+/** Status labels, tones and time formatting in the current language. */
+export function useLabels(): Labels {
+  const t = useI18n();
+  return useMemo(() => buildLabels(t), [t]);
 }

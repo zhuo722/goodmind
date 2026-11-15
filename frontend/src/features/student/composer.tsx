@@ -4,6 +4,7 @@ import { forwardRef, type KeyboardEvent } from "react";
 import { ArrowUpOutlined, LoadingOutlined } from "@ant-design/icons";
 import { Input } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
+import { useI18n } from "@/lib/i18n";
 import styles from "./student.module.css";
 
 const LIMIT = 1000;
@@ -20,6 +21,7 @@ export const Composer = forwardRef<TextAreaRef, ComposerProps>(function Composer
   { value, busy, docked, onChange, onSubmit },
   ref,
 ) {
+  const t = useI18n();
   const ready = value.trim().length > 0 && !busy;
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -38,23 +40,23 @@ export const Composer = forwardRef<TextAreaRef, ComposerProps>(function Composer
         if (ready) onSubmit();
       }}
     >
-      <label htmlFor="composer-input" className="visually-hidden">写下你想说的话</label>
+      <label htmlFor="composer-input" className="visually-hidden">{t.student.composerLabel}</label>
       <Input.TextArea
         id="composer-input"
         ref={ref}
         variant="borderless"
         maxLength={LIMIT}
         autoSize={{ minRows: docked ? 1 : 3, maxRows: 8 }}
-        placeholder={docked ? "继续说…" : "慢慢写，不用组织好语言。"}
+        placeholder={docked ? t.student.placeholderDocked : t.student.placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
       <div className={styles.composerBar}>
         <span className={styles.composerHint}>
-          {value.length > LIMIT * 0.8 ? <span className="mono">{value.length} / {LIMIT}</span> : "Enter 发送 · Shift + Enter 换行"}
+          {value.length > LIMIT * 0.8 ? <span className="mono">{value.length} / {LIMIT}</span> : t.student.composerHint}
         </span>
-        <button type="submit" className={styles.send} disabled={!ready} aria-label="发送">
+        <button type="submit" className={styles.send} disabled={!ready} aria-label={t.student.send}>
           {busy ? <LoadingOutlined /> : <ArrowUpOutlined />}
         </button>
       </div>

@@ -2,19 +2,22 @@
 
 import { ArrowRightOutlined } from "@ant-design/icons";
 import { Drawer } from "antd";
+import { useI18n } from "@/lib/i18n";
 import { useApiResource } from "@/lib/use-api-resource";
 import type { CaseNote, Conversation, Report, RiskCase } from "@/types/api";
 import { Pip } from "./charts";
-import { caseStatus, emotion, fullTime, intent, risk, roleLabel, shortTime } from "./labels";
+import { useLabels } from "./labels";
 import styles from "./admin.module.css";
 
 export type Detail = { kind: "report"; report: Report } | { kind: "case"; item: RiskCase };
 
 function Transcript({ sessionId }: { sessionId: string }) {
+  const d = useI18n().admin.drawer;
+  const L = useLabels();
   const { data, error, loading } = useApiResource<Conversation>(`/api/admin/conversations/${encodeURIComponent(sessionId)}`);
-  if (loading) return <p className={styles.quiet}>正在读取完整对话…</p>;
-  if (error) return <p className={styles.errorLine}>无法读取对话：{error}</p>;
-  if (!data?.messages.length) return <p className={styles.quiet}>这段对话还没有消息记录。</p>;
+  if (loading) return <p className={styles.quiet}>{d.loading}</p>;
+  if (error) return <p className={styles.errorLine}>{d.loadFailed(error)}</p>;
+  if (!data?.messages.length) return <p className={styles.quiet}>{d.empty}</p>;
   return (
     <ol className={styles.transcript}>
       {data.messages.map((message, index) => {
@@ -22,8 +25,8 @@ function Transcript({ sessionId }: { sessionId: string }) {
         return (
           <li key={`${message.createdAt}-${index}`} data-role={role}>
             <span className={styles.transcriptMeta}>
-              <strong>{roleLabel(message.role)}</strong>
-              <span className="mono">{shortTime(message.createdAt)}</span>
+              <strong>{L.roleLabel(message.role)}</strong>
+              <span className="mono">{L.shortTime(message.createdAt)}</span>
             </span>
             <p>{message.content}</p>
           </li>
@@ -34,16 +37,18 @@ function Transcript({ sessionId }: { sessionId: string }) {
 }
 
 function ReportDetail({ report }: { report: Report }) {
+  const d = useI18n().admin.drawer;
+  const L = useLabels();
   const facts = [
-    { label: "风险", value: <Pip def={risk(report.riskLevel)} /> },
-    { label: "情绪", value: <>{emotion(report.emotion).label} <span className="mono">{report.emotionScore?.toFixed(1)}</span></> },
-    { label: "意图", value: intent(report.intent).label },
-    { label: "置信度", value: <span className="mono">{Math.round((report.confidence || 0) * 100)}%</span> },
+    { label: d.risk, value: <Pip def={L.risk(report.riskLevel)} /> },
+    { label: d.emotion, value: <>{L.emotion(report.emotion).label} <span className="mono">{report.emotionScore?.toFixed(1)}</span></> },
+    { label: d.intent, value: L.intent(report.intent).label },
+    { label: d.confidence, value: <span className="mono">{Math.round((report.confidence || 0) * 100)}%</span> },
   ];
   return (
     <>
       <header className={styles.drawerHead}>
-        <p className="mono">报告 #{report.id} · {fullTime(report.createdAt)}</p>
+        <p className="mono">{d.report(report.id, L.fullTime(report.createdAt))}</p>
         <h2>{report.displayName || report.username}</h2>
       </header>
       <dl className={styles.facts}>
@@ -52,11 +57,11 @@ function ReportDetail({ report }: { report: Report }) {
         ))}
       </dl>
       <section className={styles.drawerSection}>
-        <h3>评估摘要</h3>
+        <h3>{d.assessment}</h3>
         <blockquote className={styles.quote}>{report.summary || "—"}</blockquote>
       </section>
       <section className={styles.drawerSection}>
-        <h3>完整对话 <span className="mono">{report.sessionId.slice(0, 8)}</span></h3>
+        <h3>{d.transcript} <span className="mono">{report.sessionId.slice(0, 8)}</span></h3>
         <Transcript sessionId={report.sessionId} />
       </section>
     </>
@@ -64,18 +69,21 @@ function ReportDetail({ report }: { report: Report }) {
 }
 
 function CaseDetail({ item, report, onOpenReport }: { item: RiskCase; report?: Report; onOpenReport: (report: Report) => void }) {
+  const t = useI18n();
+  const d = t.admin.drawer;
+  const L = useLabels();
   const { data: notes, error, loading } = useApiResource<CaseNote[]>(`/api/admin/cases/${item.id}/notes`);
   const facts = [
-    { label: "状态", value: <Pip def={caseStatus(item.status)} /> },
-    { label: "风险", value: <Pip def={risk(item.riskLevel)} /> },
-    { label: "负责人", value: item.owner || "未分配" },
-    { label: "确认", value: item.acknowledgedBy ? `${item.acknowledgedBy} · ${shortTime(item.acknowledgedAt)}` : "尚未确认" },
+    { label: d.status, value: <Pip def={L.caseStatus(item.status)} /> },
+    { label: d.risk, value: <Pip def={L.risk(item.riskLevel)} /> },
+    { label: d.owner, value: item.owner || t.admin.cases.unassigned },
+    { label: d.acknowledged, value: item.acknowledgedBy ? `${item.acknowledgedBy} · ${L.shortTime(item.acknowledgedAt)}` : d.notYet },
   ];
   return (
     <>
       <header className={styles.drawerHead}>
-        <p className="mono">个案 #{item.id} · 建档于 {fullTime(item.createdAt)}</p>
-        <h2>{report ? report.displayName || report.username : `报告 #${item.reportId}`}</h2>
+        <p className="mono">{d.caseOpened(item.id, L.fullTime(item.createdAt))}</p>
+        <h2>{report ? report.displayName || report.username : d.reportFallback(item.reportId)}</h2>
       </header>
       <dl className={styles.facts}>
         {facts.map((fact) => (
@@ -83,25 +91,25 @@ function CaseDetail({ item, report, onOpenReport }: { item: RiskCase; report?: R
         ))}
       </dl>
       <section className={styles.drawerSection}>
-        <h3>个案摘要</h3>
+        <h3>{d.caseSummary}</h3>
         <blockquote className={styles.quote}>{item.summary || "—"}</blockquote>
       </section>
       {item.handoffSummary ? (
         <section className={styles.drawerSection}>
-          <h3>交接说明</h3>
+          <h3>{d.handoff}</h3>
           <p className={styles.prose}>{item.handoffSummary}</p>
         </section>
       ) : null}
       <section className={styles.drawerSection}>
-        <h3>跟进记录 <span className="mono">{notes?.length ?? ""}</span></h3>
-        {loading ? <p className={styles.quiet}>读取中…</p> : null}
+        <h3>{d.notes} <span className="mono">{notes?.length ?? ""}</span></h3>
+        {loading ? <p className={styles.quiet}>{d.notesLoading}</p> : null}
         {error ? <p className={styles.errorLine}>{error}</p> : null}
-        {notes && !notes.length ? <p className={styles.quiet}>还没有跟进记录。</p> : null}
+        {notes && !notes.length ? <p className={styles.quiet}>{d.notesEmpty}</p> : null}
         {notes?.length ? (
           <ol className={styles.notes}>
             {notes.map((note) => (
               <li key={note.id}>
-                <span className="mono">{shortTime(note.createdAt)} · {note.actor}</span>
+                <span className="mono">{L.shortTime(note.createdAt)} · {note.actor}</span>
                 <p>{note.note}</p>
               </li>
             ))}
@@ -110,7 +118,7 @@ function CaseDetail({ item, report, onOpenReport }: { item: RiskCase; report?: R
       </section>
       {report ? (
         <button type="button" className={styles.drawerLink} onClick={() => onOpenReport(report)}>
-          查看来源报告与完整对话 <ArrowRightOutlined />
+          {d.openSource} <ArrowRightOutlined />
         </button>
       ) : null}
     </>
@@ -125,8 +133,9 @@ interface DetailDrawerProps {
 }
 
 export function DetailDrawer({ detail, reports, onClose, onOpenReport }: DetailDrawerProps) {
+  const t = useI18n();
   return (
-    <Drawer open={detail !== null} onClose={onClose} size={620} destroyOnHidden title={null} closable={{ "aria-label": "关闭" }}>
+    <Drawer open={detail !== null} onClose={onClose} size={620} destroyOnHidden title={null} closable={{ "aria-label": t.common.close }}>
       <div className={styles.drawer}>
         {detail?.kind === "report" ? <ReportDetail key={`r-${detail.report.id}`} report={detail.report} /> : null}
         {detail?.kind === "case" ? (

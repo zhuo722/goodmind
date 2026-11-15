@@ -2,7 +2,9 @@
 
 import { useCallback, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { consumeSse } from "@/lib/sse";
+import type { ChatStage } from "@/types/api";
 
 export interface ChatMessage {
   id: number;
@@ -16,15 +18,19 @@ export type ChatPhase = "idle" | "streaming" | "error";
 export interface ChatState {
   messages: ChatMessage[];
   phase: ChatPhase;
+  /** What the agents are doing before the first word arrives. */
+  stage: ChatStage | null;
   send: (content: string) => Promise<boolean>;
   reset: () => void;
 }
 
 export function useChat(): ChatState {
+  const t = useI18n();
   const nextId = useRef(1);
   const sessionId = useRef<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [phase, setPhase] = useState<ChatPhase>("idle");
+  const [stage, setStage] = useState<ChatStage | null>(null);
 
   const patch = useCallback((id: number, update: (message: ChatMessage) => ChatMessage) => {
     setMessages((current) => current.map((item) => (item.id === id ? update(item) : item)));
@@ -36,6 +42,7 @@ export function useChat(): ChatState {
     const userId = nextId.current++;
     const assistantId = nextId.current++;
     setPhase("streaming");
+    setStage(null);
     setMessages((current) => [
       ...current,
       { id: userId, role: "user", content },
@@ -47,10 +54,14 @@ export function useChat(): ChatState {
       const response = await apiFetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionId.current, message: content }),
+        // locale only matters when the message itself has no detectable language (e.g. just emoji).
+        body: JSON.stringify({ sessionId: sessionId.current, message: content, locale: t.locale }),
       });
       await consumeSse(response, (event) => {
+        if (event.type === "progress") setStage(event.stage);
         if (event.type === "meta") sessionId.current = event.sessionId;
+        // The output guard swapped the reply for a safer one; replace what was streamed so far.
+        if (event.type === "replace") patch(assistantId, (item) => ({ ...item, content: event.content }));
         if (event.type === "token") {
           patch(assistantId, (item) => ({ ...item, content: item.content + (event.content || "") }));
         }
@@ -59,24 +70,26 @@ export function useChat(): ChatState {
           patch(assistantId, (item) => ({
             ...item,
             failed: true,
-            content: item.content || event.message || "这次回应没有成功生成，可以再说一次吗？",
+            content: item.content || event.message || t.student.replyFailed,
           }));
         }
       });
     } catch (error) {
       failed = true;
-      const detail = error instanceof Error ? error.message : "未知错误";
-      patch(assistantId, (item) => ({ ...item, failed: true, content: `消息没有发出去：${detail}` }));
+      const detail = error instanceof Error ? error.message : t.common.unknownError;
+      patch(assistantId, (item) => ({ ...item, failed: true, content: t.student.notSent(detail) }));
     }
+    setStage(null);
     setPhase(failed ? "error" : "idle");
     return !failed;
-  }, [patch, phase]);
+  }, [patch, phase, t]);
 
   const reset = useCallback(() => {
     sessionId.current = null;
     setMessages([]);
+    setStage(null);
     setPhase("idle");
   }, []);
 
-  return { messages, phase, send, reset };
+  return { messages, phase, stage, send, reset };
 }

@@ -1,4 +1,6 @@
-import { BrandMark } from "@/components/brand-mark";
+import { AuraOrb } from "@/components/aura-orb";
+import { useI18n } from "@/lib/i18n";
+import type { ChatStage } from "@/types/api";
 import type { ChatMessage } from "./use-chat";
 import styles from "./student.module.css";
 
@@ -8,7 +10,8 @@ function Paragraphs({ text }: { text: string }) {
     .map((block, index) => <p key={index}>{block}</p>);
 }
 
-export function ChatThread({ messages, streaming }: { messages: ChatMessage[]; streaming: boolean }) {
+export function ChatThread({ messages, streaming, stage }: { messages: ChatMessage[]; streaming: boolean; stage: ChatStage | null }) {
+  const t = useI18n();
   const lastId = messages.at(-1)?.id;
   return (
     <ol className={styles.thread} aria-live="polite" aria-busy={streaming}>
@@ -16,7 +19,7 @@ export function ChatThread({ messages, streaming }: { messages: ChatMessage[]; s
         if (message.role === "user") {
           return (
             <li key={message.id} className={styles.userTurn}>
-              <span className="visually-hidden">我说：</span>
+              <span className="visually-hidden">{t.student.youSaid}</span>
               <div className={styles.userBubble}>{message.content}</div>
             </li>
           );
@@ -24,16 +27,17 @@ export function ChatThread({ messages, streaming }: { messages: ChatMessage[]; s
         const live = streaming && message.id === lastId;
         return (
           <li key={message.id} className={styles.assistantTurn} data-failed={message.failed || undefined}>
-            <span className={styles.assistantMark} aria-hidden="true"><BrandMark size={22} /></span>
-            <span className="visually-hidden">GoodMind 回应：</span>
+            <span className={styles.assistantMark} aria-hidden="true">
+              <AuraOrb size={24} state={live ? (message.content ? "speaking" : "thinking") : "still"} />
+            </span>
+            <span className="visually-hidden">{t.student.gmReplied}</span>
             {message.content ? (
               <div className={styles.assistantText} data-live={live || undefined}>
                 <Paragraphs text={message.content} />
               </div>
             ) : (
               <div className={styles.thinking}>
-                <span /><span /><span />
-                <em>在想怎么回应你</em>
+                <em key={stage ?? "idle"}>{stage ? t.student.stages[stage] : t.student.thinking}</em>
               </div>
             )}
           </li>

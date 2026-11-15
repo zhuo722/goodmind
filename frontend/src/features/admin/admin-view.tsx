@@ -12,7 +12,9 @@ import {
   SunOutlined,
 } from "@ant-design/icons";
 import { BrandMark } from "@/components/brand-mark";
+import { LanguageToggle } from "@/components/language-toggle";
 import { StatusDot } from "@/components/status-dot";
+import { useI18n } from "@/lib/i18n";
 import { useLogout, useRoleSession, useServiceHealth } from "@/lib/session";
 import type { Report, RiskCase } from "@/types/api";
 import { CasesView } from "./cases-view";
@@ -27,13 +29,13 @@ import styles from "./admin.module.css";
 
 type View = "overview" | "reports" | "cases" | "traces" | "delivery" | "knowledge";
 
-const views: { key: View; label: string; title: string; icon: ReactNode }[] = [
-  { key: "overview", label: "今日", title: "今日概览", icon: <SunOutlined /> },
-  { key: "reports", label: "咨询报告", title: "咨询报告", icon: <FileTextOutlined /> },
-  { key: "cases", label: "风险个案", title: "风险个案", icon: <FolderOpenOutlined /> },
-  { key: "traces", label: "Agent 轨迹", title: "Agent 运行轨迹", icon: <ApartmentOutlined /> },
-  { key: "delivery", label: "工具执行", title: "工具执行记录", icon: <SendOutlined /> },
-  { key: "knowledge", label: "知识库", title: "RAG 知识库", icon: <BookOutlined /> },
+const views: { key: View; icon: ReactNode }[] = [
+  { key: "overview", icon: <SunOutlined /> },
+  { key: "reports", icon: <FileTextOutlined /> },
+  { key: "cases", icon: <FolderOpenOutlined /> },
+  { key: "traces", icon: <ApartmentOutlined /> },
+  { key: "delivery", icon: <SendOutlined /> },
+  { key: "knowledge", icon: <BookOutlined /> },
 ];
 
 const subscribeHash = (callback: () => void) => {
@@ -50,16 +52,20 @@ function useHashView(): [View, (view: View) => void] {
   }];
 }
 
-const readToday = () => new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" }).format(new Date());
 
 export function AdminView() {
   const { profile, model } = useRoleSession("admin");
   const service = useServiceHealth();
-  const logout = useLogout();
+  const logout = useLogout("/admin/login");
   const admin = useAdminData(profile !== null);
   const [view, setView] = useHashView();
   const [detail, setDetail] = useState<Detail | null>(null);
-  const today = useSyncExternalStore(subscribeHash, readToday, () => "");
+  const t = useI18n();
+  const today = useSyncExternalStore(
+    subscribeHash,
+    () => new Intl.DateTimeFormat(t.dateLocale, { weekday: "long", day: "numeric", month: "long" }).format(new Date()),
+    () => "",
+  );
   const { traces, loadTraces } = admin;
 
   useEffect(() => {
@@ -72,8 +78,7 @@ export function AdminView() {
     reports: { value: admin.data.reports.length, alert: highCount > 0 },
     cases: { value: openCount, alert: openCount > 0 },
   };
-  const current = views.find((item) => item.key === view) ?? views[0];
-  const name = profile?.displayName || profile?.username || "管理员";
+  const name = profile?.displayName || profile?.username || t.admin.staffFallback;
 
   function refreshAll() {
     void Promise.all([admin.refresh(), admin.refreshKnowledge(), traces !== null ? loadTraces() : null]);
@@ -84,10 +89,10 @@ export function AdminView() {
 
   return (
     <div className={styles.shell}>
-      <nav className={styles.nav} aria-label="管理后台">
+      <nav className={styles.nav} aria-label={t.admin.workspace}>
         <div className={styles.navBrand}>
           <BrandMark size={24} tone="paper" withWordmark />
-          <span className="mono">Counselor</span>
+          <span className="mono">Care Team</span>
         </div>
         <ul className={styles.navList}>
           {views.map((item) => (
@@ -98,7 +103,7 @@ export function AdminView() {
                 onClick={() => setView(item.key)}
               >
                 {item.icon}
-                <span>{item.label}</span>
+                <span>{t.admin.nav[item.key]}</span>
                 {counts[item.key]?.value ? (
                   <em className="mono" data-alert={counts[item.key]?.alert || undefined}>{counts[item.key]?.value}</em>
                 ) : null}
@@ -109,10 +114,11 @@ export function AdminView() {
         <div className={styles.navFoot}>
           <StatusDot {...service} />
           <StatusDot {...model} />
+          <LanguageToggle tone="dark" className={styles.language} />
           <div className={styles.navAccount}>
             <span className={styles.navAvatar} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
             <strong>{name}</strong>
-            <button type="button" onClick={logout} aria-label="退出登录" title="退出登录"><LogoutOutlined /></button>
+            <button type="button" onClick={logout} aria-label={t.common.signOut} title={t.common.signOut}><LogoutOutlined /></button>
           </div>
         </div>
       </nav>
@@ -121,22 +127,22 @@ export function AdminView() {
         <header className={styles.mainHead}>
           <div>
             <p className="mono">{today || " "}</p>
-            {view !== "overview" ? <h1>{current.title}</h1> : null}
+            {view !== "overview" ? <h1>{t.admin.titles[view]}</h1> : null}
           </div>
           <button type="button" className={styles.refresh} onClick={refreshAll} disabled={admin.refreshing}>
             <ReloadOutlined spin={admin.refreshing} />
             <span className="mono">
-              {admin.error ? "刷新失败" : admin.updatedAt
-                ? `更新于 ${admin.updatedAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`
-                : "加载中"}
+              {admin.error ? t.admin.refreshFailed : admin.updatedAt
+                ? t.admin.updated(admin.updatedAt.toLocaleTimeString(t.dateLocale, { hour: "2-digit", minute: "2-digit" }))
+                : t.common.loading}
             </span>
           </button>
         </header>
 
-        {admin.error ? <p className={styles.errorBanner}>数据加载失败：{admin.error}</p> : null}
+        {admin.error ? <p className={styles.errorBanner}>{t.admin.loadFailed(admin.error)}</p> : null}
 
         {!admin.loaded ? (
-          <div className={styles.skeleton} aria-busy="true" aria-label="正在加载">
+          <div className={styles.skeleton} aria-busy="true" aria-label={t.common.loading}>
             <span /><span /><span />
           </div>
         ) : (

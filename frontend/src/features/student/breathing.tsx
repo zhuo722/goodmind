@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { CloseOutlined } from "@ant-design/icons";
+import { Aura } from "@/components/aura";
+import { AuraOrb } from "@/components/aura-orb";
+import { useI18n } from "@/lib/i18n";
 import styles from "./breathing.module.css";
 
 const phases = [
-  { label: "吸气", seconds: 4 },
-  { label: "停一下", seconds: 4 },
-  { label: "慢慢呼气", seconds: 6 },
+  { key: "in", seconds: 4 },
+  { key: "hold", seconds: 4 },
+  { key: "out", seconds: 6 },
 ] as const;
 
 const cycleSeconds = phases.reduce((sum, phase) => sum + phase.seconds, 0);
@@ -23,6 +26,7 @@ function phaseAt(elapsed: number) {
 
 /** A 4-4-6 paced breathing overlay. The circle is pure CSS; JS only drives the caption. */
 export function Breathing({ onClose }: { onClose: () => void }) {
+  const t = useI18n();
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -41,22 +45,25 @@ export function Breathing({ onClose }: { onClose: () => void }) {
   const rounds = Math.floor(elapsed / cycleSeconds);
 
   return (
-    <div className={styles.layer} role="dialog" aria-modal="true" aria-label="一分钟呼吸练习">
-      <button type="button" className={styles.close} onClick={onClose} aria-label="结束练习">
+    <div className={styles.layer} role="dialog" aria-modal="true" aria-label={t.breathing.dialog}>
+      <Aura className={styles.aura} energy={phase.key === "in" ? 0.6 : 0} />
+      <button type="button" className={styles.close} onClick={onClose} aria-label={t.breathing.end}>
         <CloseOutlined />
       </button>
       <div className={styles.stage}>
-        <div className={styles.halo} style={{ animationDuration: `${cycleSeconds}s` }} />
-        <div className={styles.orb} style={{ animationDuration: `${cycleSeconds}s` }} />
+        <div className={styles.ring} style={{ animationDuration: `${cycleSeconds}s` }} />
+        <div className={styles.orb} style={{ animationDuration: `${cycleSeconds}s` }}>
+          <AuraOrb size={260} state="still" />
+        </div>
         <div className={styles.caption} aria-live="polite">
-          <strong>{phase.label}</strong>
+          <strong>{t.breathing[phase.key]}</strong>
           <span className="mono">{phase.remaining}</span>
         </div>
       </div>
       <p className={styles.note}>
-        {rounds >= 4 ? "做得很好。想停就停，想继续也可以。" : "跟着圆圈的节奏，不用刻意，感觉到空气进出就好。"}
+        {rounds >= 4 ? t.breathing.done : t.breathing.guide}
       </p>
-      <p className={`${styles.count} mono`}>第 {rounds + 1} 轮 · 4 — 4 — 6</p>
+      <p className={`${styles.count} mono`}>{t.breathing.round(rounds + 1)}</p>
     </div>
   );
 }

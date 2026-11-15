@@ -8,9 +8,16 @@
   justify-content: center;
   gap: 28px;
   padding: 24px;
-  background: radial-gradient(circle at 50% 42%, #2f4a3f 0%, #1f332b 55%, #16241f 100%);
-  color: var(--paper);
-  animation: fade 0.5s var(--ease-out) both;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--paper);
+  color: var(--ink);
+  animation: fade 0.6s var(--ease-out) both;
+}
+
+.aura {
+  z-index: -1;
+  opacity: 0.7;
 }
 
 .close {
@@ -19,44 +26,51 @@
   right: 20px;
   width: 44px;
   height: 44px;
-  border: 1px solid rgba(243, 238, 228, 0.2);
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
-  background: transparent;
-  color: var(--paper);
+  background: rgba(252, 248, 243, 0.6);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
   cursor: pointer;
 }
 
 .close:hover {
-  background: rgba(243, 238, 228, 0.08);
+  background: var(--paper-raised);
 }
 
 .stage {
   position: relative;
   display: grid;
   place-items: center;
-  width: min(72vw, 360px);
+  width: min(76vw, 360px);
   aspect-ratio: 1;
 }
 
 .orb,
-.halo {
+.ring {
   position: absolute;
-  border-radius: 50%;
+  display: grid;
+  place-items: center;
   animation-name: breathe;
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
 }
 
 .orb {
-  inset: 18%;
-  background: radial-gradient(circle at 35% 30%, #f3eee4, #c9d3c3 60%, #9fb19a);
-  box-shadow: 0 0 80px rgba(201, 211, 195, 0.35);
+  inset: 0;
 }
 
-.halo {
-  inset: 6%;
-  border: 1px solid rgba(243, 238, 228, 0.25);
-  animation-delay: 0.15s;
+.orb > span {
+  width: 72% !important;
+  height: 72% !important;
+}
+
+.ring {
+  inset: 2%;
+  border: 1px solid rgba(42, 36, 33, 0.14);
+  border-radius: 50%;
+  animation-delay: 0.2s;
 }
 
 .caption {
@@ -65,31 +79,31 @@
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  color: var(--forest-deep);
+  color: var(--ink);
 }
 
 .caption strong {
-  font-family: var(--font-serif-cn);
-  font-size: 24px;
-  font-weight: 600;
+  font-size: 26px;
+  font-weight: 400;
+  font-family: var(--font-display-cn);
+  letter-spacing: 0.04em;
 }
 
 .caption span {
   font-size: 13px;
-  opacity: 0.6;
+  opacity: 0.55;
 }
 
 .note {
   max-width: 320px;
-  color: rgba(243, 238, 228, 0.78);
-  font-family: var(--font-serif-cn);
+  color: var(--ink-soft);
   font-size: 16px;
   line-height: 1.8;
   text-align: center;
 }
 
 .count {
-  color: rgba(243, 238, 228, 0.45);
+  color: var(--ink-mute);
   font-size: 12px;
 }
 

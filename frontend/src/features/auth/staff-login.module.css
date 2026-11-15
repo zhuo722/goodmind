@@ -1,0 +1,96 @@
+.page {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px 16px;
+  background:
+    linear-gradient(rgba(28, 35, 33, 0.05) 1px, transparent 1px) 0 0 / 100% 48px,
+    var(--paper-deep);
+}
+
+.panel {
+  width: 100%;
+  max-width: 420px;
+  padding: 32px 32px 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-m);
+  background: var(--paper-raised);
+  box-shadow: 0 24px 60px -32px rgba(28, 35, 33, 0.4);
+  animation: rise 0.6s var(--ease-out) both;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.head > span:last-child {
+  color: var(--ink-mute);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin-top: 26px;
+  font-family: var(--font-display-cn);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.note {
+  margin: 8px 0 26px;
+  color: var(--ink-mute);
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+.form :global(.ant-form-item-label > label) {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.feedback {
+  min-height: 22px;
+  margin-top: 14px;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+
+.feedback[data-tone="ok"] {
+  color: var(--accent);
+}
+
+.feedback[data-tone="error"] {
+  color: var(--ember);
+}
+
+.foot {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.notice {
+  margin-top: 10px;
+  color: var(--ink-mute);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@media (max-width: 480px) {
+  .panel {
+    padding: 24px 20px 18px;
+  }
+}

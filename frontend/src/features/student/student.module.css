@@ -36,7 +36,7 @@
 }
 
 .newChat:hover {
-  border-color: var(--forest);
+  border-color: var(--accent);
 }
 
 .newChat:active {
@@ -80,7 +80,7 @@
 
 .weather:hover {
   background: var(--paper-raised);
-  color: var(--forest);
+  color: var(--accent);
   transform: translateY(-2px);
 }
 
@@ -93,7 +93,7 @@
   padding: 14px;
   border: 0;
   border-radius: var(--radius-m);
-  background: var(--forest);
+  background: var(--accent);
   color: var(--paper);
   text-align: left;
   cursor: pointer;
@@ -101,26 +101,17 @@
 }
 
 .breatheCard:hover {
-  background: var(--forest-deep);
+  background: var(--accent-deep);
 }
 
 .breatheCard strong {
   display: block;
-  font-family: var(--font-serif-cn);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .breatheCard small {
-  color: rgba(243, 238, 228, 0.66);
+  color: rgba(243, 235, 225, 0.62);
   font-size: 12px;
-}
-
-.breatheOrb {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #f3eee4, #9fb19a);
-  animation: idleBreath 6s ease-in-out infinite;
 }
 
 .help {
@@ -201,7 +192,7 @@
 }
 
 .iconButton:hover {
-  background: var(--forest-wash);
+  background: var(--accent-wash);
   color: var(--ink);
 }
 
@@ -213,6 +204,27 @@
   flex-direction: column;
   min-width: 0;
   height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* the aurora fills the welcome state, then recedes to a soft glow once the chat starts */
+.stageAura {
+  z-index: -1;
+  height: 78%;
+  opacity: 0.9;
+  -webkit-mask-image: linear-gradient(180deg, #000 35%, transparent);
+  mask-image: linear-gradient(180deg, #000 35%, transparent);
+  transition: opacity 1.4s var(--ease-out), height 1.4s var(--ease-out);
+}
+
+.stage[data-mode="chat"] .stageAura {
+  height: 42%;
+  opacity: 0.3;
+}
+
+.welcomeOrb {
+  margin-bottom: 28px;
 }
 
 .topbar {
@@ -269,18 +281,16 @@
 }
 
 .greeting {
-  margin-bottom: 32px;
-  font-family: var(--font-serif-cn);
-  font-size: clamp(32px, 4.4vw, 50px);
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.2;
+  margin-bottom: 34px;
+  font-size: clamp(34px, 4.4vw, 50px);
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.15;
 }
 
 .greeting span {
   display: block;
   color: var(--ink-mute);
-  font-weight: 500;
 }
 
 .starters {
@@ -323,9 +333,8 @@
 }
 
 .starters button strong {
-  font-family: var(--font-serif-cn);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .starters button small {
@@ -341,7 +350,7 @@
 }
 
 .starters button:hover strong {
-  color: var(--forest);
+  color: var(--accent);
 }
 
 .starters button:hover :global(.anticon) {
@@ -354,9 +363,11 @@
 .composer {
   position: relative;
   padding: 16px 16px 10px 18px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid rgba(255, 255, 255, 0.75);
   border-radius: var(--radius-l);
-  background: var(--paper-raised);
+  background: rgba(252, 248, 243, 0.78);
+  backdrop-filter: blur(24px) saturate(1.2);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2);
   box-shadow: 0 1px 0 rgba(28, 35, 33, 0.03), 0 18px 40px -24px rgba(28, 35, 33, 0.3);
   transition: border-color 0.2s, box-shadow 0.3s var(--ease-out);
 }
@@ -409,7 +420,7 @@
 }
 
 .send:hover:not(:disabled) {
-  background: var(--forest);
+  background: var(--accent);
   transform: translateY(-1px);
 }
 
@@ -461,14 +472,14 @@
 }
 
 .assistantMark {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .assistantText {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 16.5px;
   line-height: 1.95;
   letter-spacing: 0.01em;
@@ -479,11 +490,12 @@
 .assistantText[data-live] > p:last-child::after {
   content: "";
   display: inline-block;
-  width: 8px;
-  height: 1.1em;
-  margin-left: 3px;
-  border-radius: 2px;
-  background: var(--forest);
+  width: 9px;
+  height: 9px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--iridescent);
+  vertical-align: 0.05em;
   vertical-align: -0.18em;
   animation: caret 1s steps(2) infinite;
 }
@@ -497,31 +509,35 @@
 .thinking {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
+  height: 30px;
 }
 
-.thinking span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--moss);
-  animation: dot 1.4s ease-in-out infinite;
-}
-
-.thinking span:nth-child(2) {
-  animation-delay: 0.18s;
-}
-
-.thinking span:nth-child(3) {
-  animation-delay: 0.36s;
-}
-
+/* a light sweep across the text while GoodMind is composing */
 .thinking em {
-  margin-left: 8px;
-  color: var(--ink-mute);
-  font-family: var(--font-display);
+  background: linear-gradient(90deg, var(--ink-mute) 35%, var(--ink) 50%, var(--ink-mute) 65%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
   font-size: 15px;
+  font-style: normal;
+  animation: sweep 2.2s linear infinite, stage-in 0.4s var(--ease-out) both;
+}
+
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -150% 0;
+  }
 }
 
 .dock {
@@ -549,24 +565,6 @@
 @keyframes caret {
   50% {
     opacity: 0;
-  }
-}
-
-@keyframes dot {
-  0%,
-  100% {
-    opacity: 0.25;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-4px);
-  }
-}
-
-@keyframes idleBreath {
-  50% {
-    transform: scale(0.78);
   }
 }
 
@@ -621,4 +619,9 @@
     opacity: 1;
     transform: none;
   }
+}
+
+.language {
+  align-self: flex-start;
+  margin-top: 6px;
 }

@@ -9,13 +9,6 @@ export interface Profile {
   roles: Authority[];
 }
 
-export interface StoredAuth {
-  token: string;
-  username: string;
-  displayName: string;
-  roles: Authority[];
-}
-
 export interface HealthStatus {
   status: string;
 }
@@ -82,6 +75,7 @@ export interface KnowledgeStatus {
   databaseChunks: number;
   vectorAvailable: boolean;
   vectorChunks?: number;
+  languageChunks?: { zh: number; en: number; other: number };
 }
 
 export interface KnowledgeIngestResult {
@@ -89,9 +83,14 @@ export interface KnowledgeIngestResult {
   chunks: number;
 }
 
+/** Neutral progress stages streamed while the agents work; they never reveal risk. */
+export type ChatStage = "reading" | "reflecting" | "gathering" | "composing";
+
 export type ChatStreamEvent =
+  | { type: "progress"; stage: ChatStage }
   | { type: "meta"; sessionId: string }
   | { type: "token"; content: string }
+  | { type: "replace"; content: string }
   | { type: "error"; message: string }
   | { type: "done" };
 

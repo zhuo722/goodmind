@@ -1,0 +1,50 @@
+.toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(252, 248, 243, 0.6);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.toggle button {
+  min-width: 40px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s var(--ease-out), color 0.2s var(--ease-out);
+}
+
+.toggle button:hover {
+  color: var(--ink);
+}
+
+.toggle button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+
+.toggle[data-tone="dark"] {
+  border-color: rgba(243, 235, 225, 0.14);
+  background: rgba(243, 235, 225, 0.06);
+}
+
+.toggle[data-tone="dark"] button {
+  color: rgba(243, 235, 225, 0.6);
+}
+
+.toggle[data-tone="dark"] button:hover {
+  color: var(--paper);
+}
+
+.toggle[data-tone="dark"] button[aria-pressed="true"] {
+  background: var(--paper);
+  color: var(--ink);
+}

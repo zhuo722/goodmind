@@ -29,7 +29,7 @@ export interface AdminData {
 const empty: DashboardData = { reports: [], cases: [], excel: [], alerts: [] };
 
 function message(error: unknown): string {
-  return error instanceof Error ? error.message : "未知错误";
+  return error instanceof Error ? error.message : "Unknown error";
 }
 
 export function useAdminData(enabled: boolean): AdminData {

@@ -160,10 +160,10 @@
 
 .mainHead h1 {
   margin-top: 6px;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 30px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .refresh {
@@ -264,7 +264,7 @@
   gap: 6px;
   border: 0;
   background: transparent;
-  color: var(--forest);
+  color: var(--accent);
   font-size: 13px;
   cursor: pointer;
 }
@@ -277,7 +277,7 @@
 .quiet {
   padding: 28px 0;
   color: var(--ink-mute);
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 15px;
 }
 
@@ -306,7 +306,7 @@
 .softTag {
   padding: 2px 8px;
   border-radius: 99px;
-  background: var(--forest-wash);
+  background: var(--accent-wash);
   font-size: 12px;
 }
 
@@ -314,7 +314,7 @@
   margin: 0;
   padding: 2px 0 2px 16px;
   border-left: 2px solid var(--ochre);
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 15.5px;
   line-height: 1.85;
   white-space: pre-wrap;
@@ -326,7 +326,7 @@
 }
 
 .feedback[data-tone="ok"] {
-  color: var(--forest);
+  color: var(--accent);
 }
 
 .feedback[data-tone="error"] {
@@ -344,10 +344,10 @@
 .headline {
   max-width: 820px;
   margin: -6px 0 10px;
-  font-family: var(--font-serif-cn);
-  font-size: clamp(30px, 3.6vw, 46px);
-  font-weight: 600;
-  letter-spacing: -0.03em;
+  font-family: var(--font-display-cn);
+  font-size: clamp(32px, 3.8vw, 50px);
+  font-weight: 500;
+  letter-spacing: 0;
   line-height: 1.25;
 }
 
@@ -431,7 +431,7 @@
 }
 
 .barToday {
-  fill: var(--forest);
+  fill: var(--accent);
 }
 
 .trend g:hover .bar {
@@ -564,7 +564,7 @@
 }
 
 .attention button:hover {
-  background: var(--forest-wash);
+  background: var(--accent-wash);
 }
 
 .attentionWho {
@@ -659,7 +659,7 @@
 }
 
 .search:focus-within {
-  border-color: var(--forest);
+  border-color: var(--accent);
 }
 
 .search input {
@@ -717,7 +717,7 @@
 
 .tableRow:hover,
 .tableRow[data-active] {
-  background: var(--forest-wash);
+  background: var(--accent-wash);
 }
 
 .cellWho {
@@ -833,7 +833,7 @@
 .caseSummary {
   display: -webkit-box;
   overflow: hidden;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 14.5px;
   line-height: 1.7;
   -webkit-box-orient: vertical;
@@ -881,7 +881,7 @@
 }
 
 .traceList button[data-active] {
-  background: var(--forest-wash);
+  background: var(--accent-wash);
 }
 
 .traceListTop {
@@ -929,9 +929,9 @@
 
 .traceHeader h2 {
   margin-top: 4px;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 22px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .traceTags {
@@ -967,7 +967,7 @@
   padding: 1px 8px;
   border-radius: 99px;
   background: var(--moss-wash);
-  color: var(--forest);
+  color: var(--accent);
   font-size: 11px;
   letter-spacing: 0;
 }
@@ -1077,7 +1077,7 @@
 }
 
 .hitHead .mono {
-  color: var(--forest);
+  color: var(--accent);
 }
 
 .knowledgeHits p {
@@ -1165,7 +1165,7 @@
 
 .figures {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border-top: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line);
@@ -1199,8 +1199,8 @@
 }
 
 .dropzone :global(.ant-upload-drag:hover) {
-  border-color: var(--forest) !important;
-  background: var(--forest-wash) !important;
+  border-color: var(--accent) !important;
+  background: var(--accent-wash) !important;
 }
 
 .dropzone :global(.ant-upload-btn) {
@@ -1208,15 +1208,15 @@
 }
 
 .dropIcon {
-  color: var(--forest);
+  color: var(--accent);
   font-size: 30px;
 }
 
 .dropTitle {
   margin-top: 12px;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .dropNote {
@@ -1247,10 +1247,10 @@
 
 .drawerHead h2 {
   margin-top: 6px;
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
   font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .facts {
@@ -1337,7 +1337,7 @@
 }
 
 .transcript li[data-role="assistant"] p {
-  font-family: var(--font-serif-cn);
+  font-family: var(--font-display-cn);
 }
 
 .notes {
@@ -1373,8 +1373,8 @@
 }
 
 .drawerLink:hover {
-  border-color: var(--forest);
-  color: var(--forest);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 @keyframes enter {
@@ -1549,5 +1549,24 @@
 
   .figures dd {
     font-size: 30px;
+  }
+}
+
+.language {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+@media (max-width: 820px) {
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .figures > div:nth-child(3) {
+    border-left: 0;
+  }
+
+  .figures > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
   }
 }

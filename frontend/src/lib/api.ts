@@ -1,42 +1,23 @@
-import type { Profile, StoredAuth } from "@/types/api";
+import type { Profile } from "@/types/api";
 
-export const AUTH_KEY = "goodmind.auth";
+/**
+ * Authentication lives in an HttpOnly session cookie set by the backend.
+ * The browser never stores a password or token that JavaScript can read.
+ */
 
-function storage(): Storage | null {
-  return typeof window === "undefined" ? null : window.sessionStorage;
-}
-
-export function encodeBasicToken(username: string, password: string): string {
-  const bytes = new TextEncoder().encode(`${username}:${password}`);
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return window.btoa(binary);
-}
-
-export function readAuth(): StoredAuth | null {
+/** Earlier versions kept Basic credentials in sessionStorage; make sure none linger. */
+function purgeLegacyCredentials(): void {
   try {
-    const raw = storage()?.getItem(AUTH_KEY);
-    return raw ? (JSON.parse(raw) as StoredAuth) : null;
+    window.sessionStorage.removeItem("goodmind.auth");
   } catch {
-    return null;
+    // storage unavailable — nothing to clean
   }
 }
 
-export function saveAuth(token: string, profile: Profile): StoredAuth {
-  const auth = {
-    token,
-    username: profile.username,
-    displayName: profile.displayName,
-    roles: profile.roles ?? [],
-  };
-  storage()?.setItem(AUTH_KEY, JSON.stringify(auth));
-  return auth;
-}
-
-export function clearAuth(): void {
-  storage()?.removeItem(AUTH_KEY);
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
 }
 
 async function errorMessage(response: Response): Promise<string> {
@@ -50,33 +31,41 @@ async function errorMessage(response: Response): Promise<string> {
   }
 }
 
-export async function apiFetch(
-  path: string,
-  options: RequestInit = {},
-  token = readAuth()?.token,
-): Promise<Response> {
-  if (!token) throw new Error("登录状态已失效，请重新登录");
-  const headers = new Headers(options.headers);
-  headers.set("Authorization", `Basic ${token}`);
-  const response = await fetch(path, { ...options, headers });
-  if (!response.ok) throw new Error(await errorMessage(response));
+export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const response = await fetch(path, { ...options, credentials: "same-origin" });
+  if (!response.ok) throw new ApiError(response.status, await errorMessage(response));
   return response;
 }
 
-export async function apiJson<T>(
-  path: string,
-  options: RequestInit = {},
-  token?: string,
-): Promise<T> {
-  const response = await apiFetch(path, options, token);
+export async function apiJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(path, options);
   return (await response.json()) as T;
 }
 
-export function isAdmin(profile: Pick<Profile, "roles"> | StoredAuth): boolean {
+export type Audience = "student" | "staff";
+
+export async function login(username: string, password: string, audience: Audience): Promise<Profile> {
+  purgeLegacyCredentials();
+  return apiJson<Profile>("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password, audience }),
+  });
+}
+
+export async function logout(): Promise<void> {
+  purgeLegacyCredentials();
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+  } catch {
+    // signing out locally still proceeds; the session expires server-side
+  }
+}
+
+export function isAdmin(profile: Pick<Profile, "roles">): boolean {
   return profile.roles?.some((role) => role.authority === "ROLE_ADMIN") ?? false;
 }
 
 export function displayModel(model?: string): string {
-  return model?.includes("goodmind-qwen2.5-7b-ft") ? "微调 Qwen2.5-7B" : model || "mock";
+  return model?.includes("goodmind-qwen2.5-7b-ft") ? "Fine-tuned Qwen2.5-7B" : model || "mock";
 }
-
