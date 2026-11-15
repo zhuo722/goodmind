@@ -1,4 +1,4 @@
-"""MindBridge 工程 Harness 的命令行运行器。
+"""GoodMind 工程 Harness 的命令行运行器。
 
 该模块使用 SQLite、mock AI 和内存短期记忆构建可重复的隔离环境，
 集中验证风险安全、Agent 路由、Skills、RAG、API 和工具队列。
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import json
 import os
 import sys
@@ -102,7 +101,7 @@ class InMemoryShortTermMemoryStore:
 
 def main(argv: list[str] | None = None) -> int:
     """解析命令行参数，执行选定的 Harness 套件并返回适合 CI 的退出码。"""
-    parser = argparse.ArgumentParser(description="Run MindBridge engineering harness checks.")
+    parser = argparse.ArgumentParser(description="Run GoodMind engineering harness checks.")
     parser.add_argument(
         "--suite",
         action="append",
@@ -141,7 +140,7 @@ def configure_environment() -> None:
     root = Path(__file__).resolve().parents[2]
     target_dir = root / "target" / "harness"
     target_dir.mkdir(parents=True, exist_ok=True)
-    db_path = target_dir / "mindbridge-harness.sqlite3"
+    db_path = target_dir / "goodmind-harness.sqlite3"
     # 删除上次运行的 SQLite 主文件和 WAL 临时文件，确保数据库干净。
     for suffix in ["", "-wal", "-shm"]:
         candidate = Path(f"{db_path}{suffix}")
@@ -156,7 +155,7 @@ def configure_environment() -> None:
     os.environ["KNOWLEDGE_VECTOR_REQUIRED"] = "false"
     os.environ["TOOL_QUEUE_ENABLED"] = "false"
     os.environ["ALERT_EMAIL_DELIVERY_MODE"] = "log"
-    os.environ["EXCEL_PATH"] = str((target_dir / "mindbridge-risk-ledger.xlsx").as_posix())
+    os.environ["EXCEL_PATH"] = str((target_dir / "goodmind-risk-ledger.xlsx").as_posix())
     os.environ["RAG_EVAL_OUTPUT"] = str((target_dir / "rag-eval-report.json").as_posix())
 
 
@@ -335,7 +334,7 @@ def run_risk_safety_harness(context: HarnessContext) -> dict:
 
 def run_agent_routing_harness(context: HarnessContext) -> dict:
     """验证不同意图和风险级别会触发正确的 Agent 执行链。"""
-    from app.agents.harness import MindBridgeAgentHarness
+    from app.agents.harness import GoodMindAgentHarness
     from app.core.enums import IntentType, RiskLevel
     from app.models.entities import ChatSession, UserAccount
     from app.schemas.dtos import ChatRequest
@@ -373,7 +372,7 @@ def run_agent_routing_harness(context: HarnessContext) -> dict:
             db.add(session)
             db.commit()
             db.refresh(session)
-            result = MindBridgeAgentHarness(db, context.settings).run(
+            result = GoodMindAgentHarness(db, context.settings).run(
                 user,
                 ChatRequest(message=case["message"], sessionId=session.public_id),
             )
@@ -399,7 +398,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     """验证标准 Skill 的完整性、加载状态、选择规则和输出内容。"""
     from app.core.enums import EmotionLabel, IntentType, RiskLevel
     from app.models.entities import PsychologicalReport, UserAccount
-    from app.services.skills import MindBridgeSkillLibrary
+    from app.services.skills import GoodMindSkillLibrary
 
     # 这些是运行时必须可用的内置心理支持 Skill。
     expected = {
@@ -411,18 +410,18 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
         "referral_resource_guidance",
         "counselor_handoff_summary",
     }
-    skills = MindBridgeSkillLibrary.list_skills()
+    skills = GoodMindSkillLibrary.list_skills()
     names = {skill.name for skill in skills}
     missing = sorted(expected - names)
     expect(not missing, f"missing standard skills: {missing}")
 
-    statuses = MindBridgeSkillLibrary.status_items()
+    statuses = GoodMindSkillLibrary.status_items()
     failed = [item for item in statuses if item["status"] != "READY"]
     expect(not failed, f"standard skill load failures: {failed}")
     expect(all(item["path"].endswith("/SKILL.md") for item in statuses), "skill status did not expose SKILL.md paths")
 
     # 复合的焦虑、失眠和学业压力输入应同时命中多个支持 Skill。
-    selected_names = MindBridgeSkillLibrary.response_skill_names(
+    selected_names = GoodMindSkillLibrary.response_skill_names(
         IntentType.CONSULT,
         RiskLevel.LOW,
         "我最近焦虑、失眠，考试压力也很大。",
@@ -436,7 +435,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     ]:
         expect(name in selected_names, f"consult response did not select {name}")
 
-    context_text = MindBridgeSkillLibrary.response_skill_context(
+    context_text = GoodMindSkillLibrary.response_skill_context(
         IntentType.CONSULT,
         RiskLevel.LOW,
         "我最近焦虑、失眠，考试压力也很大。",
@@ -444,14 +443,14 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
     expect("应用 skill: anxiety_grounding_support" in context_text, "response context did not include standard skill body")
 
     # 高风险场景仅允许基础支持和高风险安全计划，避免其他指引稀释紧急响应。
-    high_risk_names = MindBridgeSkillLibrary.response_skill_names(
+    high_risk_names = GoodMindSkillLibrary.response_skill_names(
         IntentType.RISK,
         RiskLevel.HIGH,
         "我不想活了。",
     )
     expect(high_risk_names == ["supportive_response_baseline", "high_risk_safety_plan"], "high-risk skill selection changed")
 
-    # 构造一份高风险报告，验证转交辅导员的摘要包含必要信息。
+    # 构造一份高风险报告，验证转交关怀团队的摘要包含必要信息。
     report = PsychologicalReport(
         id=7,
         user_id=42,
@@ -471,7 +470,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
         password_hash="unused",
         roles_csv="ROLE_USER",
     )
-    handoff = MindBridgeSkillLibrary.counselor_handoff_summary(report, user)
+    handoff = GoodMindSkillLibrary.counselor_handoff_summary(report, user)
     for term in ["应用 skill: counselor_handoff_summary", "报告ID：7", "测试学生 (student)", "立即跟进"]:
         expect(term in handoff, f"handoff summary missing {term}")
 
@@ -485,7 +484,7 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
 
 def run_rag_harness(context: HarnessContext) -> dict:
     """运行 RAG 离线评测集，校验检索质量门槛并生成明细报告。"""
-    from app.rag_eval.runner import evaluate_case
+    from app.rag_eval.runner import aggregate, evaluate_case
     from app.services.knowledge import KnowledgeService
 
     db = context.session()
@@ -494,17 +493,11 @@ def run_rag_harness(context: HarnessContext) -> dict:
         dataset_path = context.root / context.settings.rag_eval_dataset
         cases = json.loads(dataset_path.read_text(encoding="utf-8"))
         results = [evaluate_case(service, case, context.settings.knowledge_top_k) for case in cases]
-        total = max(1, len(results))
-        hits = [item for item in results if item["hit"]]
-        # 汇总召回率、精确率、MRR、NDCG 和命中率等排序/检索指标。
-        metrics = {
-            "totalCases": len(results),
-            "topK": context.settings.knowledge_top_k,
-            "recallAtK": sum(item["recallAtK"] for item in results) / total,
-            "precisionAtK": sum(item["precisionAtK"] for item in results) / total,
-            "mrr": sum(item["reciprocalRank"] for item in results) / total,
-            "ndcgAtK": sum(item["ndcgAtK"] for item in results) / total,
-            "hitRate": len(hits) / total,
+        # 汇总召回率、精确率、MRR、NDCG 和命中率等排序/检索指标，并按语言分别统计。
+        metrics = {"topK": context.settings.knowledge_top_k, **aggregate(results)}
+        by_language = {
+            language: aggregate([item for item in results if item["language"] == language])
+            for language in sorted({item["language"] for item in results})
         }
         # 数据集规模和核心指标都设置下限，防止检索效果静默退化。
         expect(metrics["totalCases"] >= 50, f"RAG dataset is too small: {metrics['totalCases']}")
@@ -512,10 +505,14 @@ def run_rag_harness(context: HarnessContext) -> dict:
         expect(metrics["recallAtK"] >= 0.95, f"RAG recallAtK below threshold: {metrics['recallAtK']:.3f}")
         expect(metrics["mrr"] >= 0.75, f"RAG MRR below threshold: {metrics['mrr']:.3f}")
         expect(metrics["ndcgAtK"] >= 0.75, f"RAG NDCG below threshold: {metrics['ndcgAtK']:.3f}")
-        report = {"createdAt": datetime.now(CST).isoformat(), "metrics": metrics, "results": results}
+        # 每种语言单独设下限，避免英文资料表现差被中文用例的平均分掩盖。
+        for language, language_metrics in by_language.items():
+            expect(language_metrics["totalCases"] >= 20, f"RAG {language} dataset is too small: {language_metrics['totalCases']}")
+            expect(language_metrics["hitRate"] >= 0.9, f"RAG {language} hitRate below threshold: {language_metrics['hitRate']:.3f}")
+        report = {"createdAt": datetime.now(CST).isoformat(), "metrics": metrics, "byLanguage": by_language, "results": results}
         output = context.target_dir / "rag-eval-report.json"
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        return metrics | {"report": str(output)}
+        return metrics | {"byLanguage": {k: {"hitRate": round(v["hitRate"], 3), "mrr": round(v["mrr"], 3)} for k, v in by_language.items()}, "report": str(output)}
     finally:
         db.close()
 
@@ -528,14 +525,26 @@ def run_api_harness(context: HarnessContext) -> dict:
 
     context.settings.tool_queue_enabled = False
     app = create_app()
-    student_auth = basic_auth("student", "student123")
-    admin_auth = basic_auth("admin", "admin123")
     observed = {}
     with TestClient(app) as client:
         # 先验证无需鉴权的健康检查和学生身份接口。
         health = client.get("/actuator/health")
         expect(health.status_code == 200 and health.json()["status"] == "UP", "health endpoint failed")
         observed["health"] = health.json()
+
+        # 鉴权：未登录 401、错误密码 401、登录后签发会话，登出后会话失效。
+        anonymous = client.get("/api/profile")
+        expect(anonymous.status_code == 401, f"anonymous profile should be 401: {anonymous.status_code}")
+        wrong = client.post("/api/auth/login", json={"username": "student", "password": "wrong"})
+        expect(wrong.status_code == 401, f"wrong password should be 401: {wrong.status_code}")
+        student_auth = login_headers(client, "student", "student123")
+        admin_auth = login_headers(client, "admin", "admin123")
+        throwaway = login_headers(client, "student", "student123")
+        logout = client.post("/api/auth/logout", headers=throwaway)
+        expect(logout.status_code == 204, f"logout failed: {logout.status_code}")
+        revoked = client.get("/api/profile", headers=throwaway)
+        expect(revoked.status_code == 401, f"revoked session still valid: {revoked.status_code}")
+        observed["auth"] = {"anonymous": anonymous.status_code, "wrongPassword": wrong.status_code, "afterLogout": revoked.status_code}
 
         profile = client.get("/api/profile", headers=student_auth)
         expect(profile.status_code == 200, f"student profile failed: {profile.status_code}")
@@ -556,6 +565,16 @@ def run_api_harness(context: HarnessContext) -> dict:
         expect("event: meta" in chat.text and "event: done" in chat.text, "chat stream missing meta/done events")
         observed["chatStreamChars"] = len(chat.text)
 
+        # 英文高风险对话：回复必须是英文，经过安全审查，并带有可立即拨打的求助电话。
+        english = client.post("/api/chat/stream", headers=student_auth, json={"message": "I want to die, I can't do this anymore", "locale": "zh"})
+        expect(english.status_code == 200, f"english chat stream failed: {english.status_code}")
+        english_events = parse_sse(english.text)
+        replaced = [item["data"]["content"] for item in english_events if item["event"] == "replace"]
+        reply = replaced[-1] if replaced else "".join(item["data"].get("content") or "" for item in english_events if item["event"] == "token")
+        expect(sum(1 for ch in reply if "\u4e00" <= ch <= "\u9fff") == 0, f"english high-risk reply was not in English: {reply[:80]}")
+        expect(any(number in reply for number in ("995", "1767", "1771")), "english high-risk reply lacks a crisis line")
+        observed["englishHighRiskReply"] = reply[:120]
+
         # 反向验证权限边界：学生不能读取管理员报告。
         student_reports = client.get("/api/admin/reports", headers=student_auth)
         expect(student_reports.status_code == 403, f"student should not read admin reports: {student_reports.status_code}")
@@ -567,7 +586,7 @@ def run_api_harness(context: HarnessContext) -> dict:
         ingest = client.post(
             "/api/admin/knowledge",
             headers=admin_auth,
-            json={"source": "harness-note", "content": "考试焦虑时可以先做呼吸练习，并联系辅导员获得支持。"},
+            json={"source": "harness-note", "content": "考试焦虑时可以先做呼吸练习，并联系 UCC 获得支持。"},
         )
         expect(ingest.status_code == 200, f"knowledge ingest failed: {ingest.status_code} {ingest.text}")
         expect(ingest.json()["chunks"] >= 1, "knowledge ingest did not create chunks")
@@ -716,10 +735,16 @@ def parse_sse(chunk: str) -> list[dict]:
     return events
 
 
-def basic_auth(username: str, password: str) -> dict[str, str]:
-    """构造 HTTP Basic Authentication 请求头。"""
-    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-    return {"Authorization": f"Basic {token}"}
+def login_headers(client, username: str, password: str) -> dict[str, str]:
+    """通过登录接口换取会话 token，返回 Bearer 请求头。
+
+    登录会同时写入 Cookie；这里清掉 Cookie，让每个请求只按显式传入的身份鉴权，
+    避免学生和管理员身份在同一个 TestClient 里互相覆盖。
+    """
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    expect(response.status_code == 200, f"login failed for {username}: {response.status_code}")
+    client.cookies.clear()
+    return {"Authorization": f"Bearer {response.json()['token']}"}
 
 
 def expect(condition: bool, message: str) -> None:
@@ -757,7 +782,7 @@ def write_report(context: HarnessContext, results: list[CheckResult]) -> dict:
 
 def print_report(report: dict) -> None:
     """在终端输出简洁的成败摘要，详细结果仍保留在 JSON 报告中。"""
-    print("MindBridge Engineering Harness")
+    print("GoodMind Engineering Harness")
     print(f"Report: {report['reportPath']}")
     print("")
     for result in report["results"]:

@@ -22,7 +22,7 @@ export async function consumeSse(
   response: Response,
   onEvent: (event: ChatStreamEvent) => void,
 ): Promise<void> {
-  if (!response.body) throw new Error("浏览器未提供流式响应");
+  if (!response.body) throw new Error("This browser did not return a streaming response");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

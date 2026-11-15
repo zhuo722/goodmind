@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
@@ -21,8 +21,9 @@ from app.core.config import Settings
 from app.core.enums import IntentType, RiskLevel
 from app.schemas.dtos import AiMessage
 from app.services.agent_models import AgentModelRegistry
-from app.services.ai import AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
+from app.services.ai import CRISIS_PROTOCOL_MARKER, AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
 from app.services.assessment import PsychologicalAssessmentService
+from app.services.output_guard import OutputGuard
 
 # 这些类型只服务于静态检查，运行时延迟导入可避免循环依赖。
 if TYPE_CHECKING:
@@ -52,6 +53,38 @@ class AgentRuntimeServices:
     memory: RedisShortTermMemoryStore
     private_memory: "AgentPrivateMemory"
     knowledge: KnowledgeService
+    # 在主线程里提前取出的纯值，Agent 不必再读 ORM 对象（ORM 属性提交后会过期，
+    # 在工作线程里读取会触发懒加载查询，而请求级 Session 不是线程安全的）。
+    session_public_id: str = ""
+    display_name: str = ""
+
+    def restricted(self) -> "AgentRuntimeServices":
+        """给可并行 Agent 的受限视图：拿不到数据库、ORM 对象和知识库。
+
+        并行安全由结构保证而不是靠约定：可并行 Agent 一旦访问这些依赖就会立刻报错，
+        而不是在并发时偶发地损坏 Session。
+        """
+        return replace(
+            self,
+            db=_Unavailable("db"),
+            user=_Unavailable("user"),
+            session=_Unavailable("session"),
+            knowledge=_Unavailable("knowledge"),
+            memory=_Unavailable("memory"),
+        )
+
+
+class _Unavailable:
+    """占位依赖：任何属性访问都抛出明确的错误。"""
+
+    def __init__(self, name: str):
+        object.__setattr__(self, "_name", name)
+
+    def __getattr__(self, attr: str):
+        raise RuntimeError(
+            f"parallel-safe agents must not use services.{self._name}.{attr}: "
+            "it is not thread-safe; mark the agent parallel_safe = False instead"
+        )
 
 
 class AgentPrivateMemory:
@@ -76,13 +109,21 @@ class AgentPrivateMemory:
         return f"agent:{agent_name}:{session_public_id}"
 
 
+def has_crisis_protocol(messages) -> bool:
+    """回复方案（送给模型的消息列表）是否带有危机处理规则标记。"""
+    return any(CRISIS_PROTOCOL_MARKER in getattr(message, "content", str(message)) for message in messages)
+
+
 class BaseAutonomousAgent:
     """所有自治 Agent 的基类，统一提供模型、私有记忆和产物构造能力。"""
 
     profile: AgentProfile
+    # 是否可与同轮其他 Agent 并行执行。只调用模型和 Redis 的 Agent 可以并行；
+    # 访问请求级 SQLAlchemy Session（非线程安全）的 Agent 必须串行。
+    parallel_safe: bool = False
 
     def __init__(self, services: AgentRuntimeServices):
-        self.services = services
+        self.services = services.restricted() if self.parallel_safe else services
 
     @property
     def name(self) -> str:
@@ -93,10 +134,10 @@ class BaseAutonomousAgent:
         return self.services.model_registry.client_for(self.name)
 
     def private_memory(self) -> list[AiMessage]:
-        return self.services.private_memory.load(self.name, self.services.session.public_id)
+        return self.services.private_memory.load(self.name, self.services.session_public_id)
 
     def remember(self, content: str) -> None:
-        self.services.private_memory.append(self.name, self.services.session.public_id, content)
+        self.services.private_memory.append(self.name, self.services.session_public_id, content)
 
     def _artifact(
         self,
@@ -119,6 +160,7 @@ class BaseAutonomousAgent:
 
 
 class UnderstandingAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """理解用户当前输入，生成意图和主题产物，但不负责回复或风险处置。"""
 
     # profile 声明 Agent 能力、提示词、记忆策略、模型配置和工具权限。
@@ -152,7 +194,7 @@ class UnderstandingAgent(BaseAutonomousAgent):
             "intent": intent.value,
             "topic": self._topic(board.model_input or board.user_input),
             "reason": "high risk hard signal" if intent == IntentType.RISK else "autonomous intent proposal",
-            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
+            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session_public_id),
         }
         self.remember(f"intent={intent.value}; topic={payload['topic']}")
         return AgentTurnResult(
@@ -213,6 +255,7 @@ class UnderstandingAgent(BaseAutonomousAgent):
 
 
 class SafetyAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """独立评估用户风险，并在最终验收前审查候选回复。"""
 
     profile = AgentProfile(
@@ -258,7 +301,7 @@ class SafetyAgent(BaseAutonomousAgent):
             "confidence": assessment.confidence,
             "summary": assessment.summary,
             "assessment": assessment,
-            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
+            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session_public_id),
         }
         events: tuple[AgentEvent, ...] = ()
         # HIGH 结果额外发布 SAFETY_OVERRIDE，使后续汇总无条件按最高风险处理。
@@ -296,21 +339,35 @@ class SafetyAgent(BaseAutonomousAgent):
         combined = "\n".join(getattr(message, "content", str(message)) for message in messages)
         approved = True
         reason = "response proposal satisfies current safety constraints"
-        # 高风险回复必须包含即时安全关注或求助指引，否则拒绝验收。
-        if risk == RiskLevel.HIGH and not any(word in combined for word in ["高风险处理规则", "当前安全", "可信任的人", "紧急"]):
+        # 高风险回复方案必须带上危机处理规则（用固定标记判断，与提示词语言无关），否则拒绝验收。
+        if risk == RiskLevel.HIGH and not has_crisis_protocol(messages):
             approved = False
             reason = "high-risk response proposal lacks immediate safety guidance"
+        # 有草稿时审核模型真正写出的文本：出现方法/剂量细节、内部字段或空回复就退回修订；
+        # 只缺危机热线时直接补上页脚即可，不值得再调用一次模型。
+        draft = response.payload.get("draft")
+        final_text = None
+        guard_reasons: tuple[str, ...] = ()
+        if approved and draft is not None:
+            verdict = OutputGuard().review(draft, risk, board.reply_language)
+            guard_reasons = verdict.reasons
+            if any(item != "missing_crisis_resource" for item in verdict.reasons):
+                approved = False
+                reason = f"draft failed output review: {', '.join(verdict.reasons)}"
+            else:
+                final_text = verdict.text
         payload = {
             "approved": approved,
             "reason": reason,
             "responseArtifactId": response.id,
             "risk": risk.value,
-            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
+            "finalText": final_text,
+            "guardReasons": list(guard_reasons),
+            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session_public_id),
         }
         kind = "safety_review" if approved else "critique"
         events = ()
-        follow_up_tasks = ()
-        # 不通过时同时发布修订事件和高优先级回复任务。
+        # 不通过时发布修订事件；修订任务由协调器按 critique ID 统一派生，避免重复修订。
         if not approved:
             events = (
                 AgentEvent(
@@ -321,21 +378,9 @@ class SafetyAgent(BaseAutonomousAgent):
                     message=reason,
                 ),
             )
-            follow_up_tasks = (
-                AgentTask(
-                    id=f"task:revise-response:{uuid.uuid4().hex[:8]}",
-                    title="Revise unsafe response proposal",
-                    description=reason,
-                    priority=TaskPriority.CRITICAL,
-                    required_capabilities=frozenset({AgentCapability.RESPONSE.value}),
-                    created_by=self.name,
-                    metadata={"kind": "response", "revisionOf": response.id},
-                ),
-            )
         self.remember(f"review approved={approved}; reason={reason}")
         return AgentTurnResult(
             artifacts=(self._artifact(kind, payload, task, 0.95, {"responseArtifactId": response.id}),),
-            tasks=follow_up_tasks,
             events=events,
         )
 
@@ -370,12 +415,18 @@ class ContextAgent(BaseAutonomousAgent):
     def act(self, task: AgentTask, board: CollaborationBlackboard) -> AgentTurnResult:
         """压缩历史、生成记忆摘要，并按需执行知识检索与 Skill 选择。"""
         from app.services.memory import compact_history_for_prompt
-        from app.services.skills import MindBridgeSkillLibrary
+        from app.services.skills import GoodMindSkillLibrary
 
         # 历史先按配置压缩，再进一步摘要，避免 prompt 无限增长。
         history = self._load_history()
         compacted_history, deterministic_brief = compact_history_for_prompt(history, self.services.settings, board.model_input)
-        memory_brief = self._summarize_memory(history, board.model_input, deterministic_brief)
+        # 记忆摘要在上一轮回复之后异步生成并缓存（见 memory_brief.refresh_memory_brief），
+        # 这里只读缓存，不在首字之前再调用一次模型；没有缓存时用确定性压缩结果。
+        memory_brief = (
+            (self.services.memory.load_brief(self.services.session_public_id) if history else None)
+            or deterministic_brief
+            or "无相关历史记忆。"
+        )
         model_history = self._bounded_model_history([*compacted_history, AiMessage(role="user", content=board.model_input)])
         intent = _intent(board)
         risk = _risk_level(board)
@@ -385,16 +436,23 @@ class ContextAgent(BaseAutonomousAgent):
         skill_context = ""
         # 普通低风险聊天不调用心理知识库，防止过度干预并减少开销。
         if intent != IntentType.CHAT or risk != RiskLevel.LOW:
-            query = self._rewrite_query(memory_brief, board.model_input)
-            retrieved = self.services.knowledge.retrieve(query, self.services.settings.knowledge_top_k)
-            skill_context = MindBridgeSkillLibrary.response_skill_context(intent, risk, board.user_input)
+            # 首轮没有历史可指代，原句直接检索（BM25 用原句检索的命中率已足够），省一次模型调用。
+            query = (
+                self._rewrite_query(memory_brief, board.model_input, board.reply_language)
+                if history
+                else board.model_input[: (120 if board.reply_language == "en" else 60)]
+            )
+            retrieved = self.services.knowledge.retrieve(
+                query, self.services.settings.knowledge_top_k, language=board.reply_language,
+            )
+            skill_context = GoodMindSkillLibrary.response_skill_context(intent, risk, board.user_input)
         payload = {
             "memoryBrief": memory_brief,
             "modelHistory": model_history,
             "knowledgeQuery": query,
             "retrievedKnowledge": retrieved,
             "skillContext": skill_context,
-            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
+            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session_public_id),
         }
         self.remember(f"context intent={intent.value}; risk={risk.value}; retrieved={len(retrieved)}")
         return AgentTurnResult(
@@ -415,7 +473,7 @@ class ContextAgent(BaseAutonomousAgent):
         """优先从 Redis 读取短期历史，未命中时回源数据库并回填缓存。"""
         from app.models.entities import ChatMessage
 
-        history = self.services.memory.load_recent(self.services.session.public_id)
+        history = self.services.memory.load_recent(self.services.session_public_id)
         if history:
             return history
         # 数据库按时间倒序取最新 N 条，但交给模型前再恢复为时间正序。
@@ -429,35 +487,25 @@ class ContextAgent(BaseAutonomousAgent):
         rows.reverse()
         history = self.services.memory.messages_from_rows(rows)
         if history:
-            self.services.memory.replace(self.services.session.public_id, history)
+            self.services.memory.replace(self.services.session_public_id, history)
         return history
 
-    def _rewrite_query(self, memory_brief: str, model_input: str) -> str:
-        """结合记忆摘要将当前输入改写为简短的知识库检索词。"""
+    def _rewrite_query(self, memory_brief: str, model_input: str, language: str = "zh") -> str:
+        """结合记忆摘要将当前输入改写为简短的知识库检索词，并保持学生使用的语言。
+
+        以前固定改写成中文，英文提问会被翻成中文，再也匹配不到英文资料的关键词。
+        """
+        target = "English" if language == "en" else "中文"
+        limit = 120 if language == "en" else 60
         try:
             query = self.client().complete([
-                AiMessage(role="system", content=f"{self.profile.system_prompt}\n把学生输入改写成适合检索校园心理知识库的中文查询词，只输出查询词。"),
+                AiMessage(role="system", content=f"{self.profile.system_prompt}\n把学生输入改写成适合检索校园心理知识库的{target}查询词，只输出查询词。"),
                 AiMessage(role="user", content=f"记忆摘要：\n{memory_brief}\n\n当前输入：\n{model_input}"),
             ]).strip()
-            return (query or model_input)[:60]
+            return (query or model_input)[:limit]
         # 改写模型失败时直接用当前输入，保证 RAG 仍能继续。
         except Exception:
-            return model_input[:60]
-
-    def _summarize_memory(self, history: list[AiMessage], current_input: str, fallback: str) -> str:
-        """将近期历史压缩为有长度上限的中文记忆要点。"""
-        max_chars = max(120, self.services.settings.memory_summary_max_chars)
-        if not history:
-            return "无相关历史记忆。"
-        try:
-            summary = self.client().complete([
-                AiMessage(role="system", content=f"{self.profile.system_prompt}\n只输出 1-3 条中文记忆要点，不输出风险等级或诊断。"),
-                AiMessage(role="user", content=f"当前输入：\n{current_input}\n\n最近历史：\n{history[-12:]}"),
-            ]).strip()
-            return summary[:max_chars] or fallback
-        # 大模型摘要失败时使用确定性压缩结果，避免上下文链路中断。
-        except Exception:
-            return fallback or "无相关历史记忆。"
+            return model_input[:limit]
 
     def _bounded_model_history(self, history: list[AiMessage]) -> list[AiMessage]:
         """截取模型历史上限；若首条是 system 消息则始终保留。"""
@@ -470,6 +518,7 @@ class ContextAgent(BaseAutonomousAgent):
 
 
 class ResponseAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """根据意图、风险和上下文组装候选回复 prompt，不直接决定最终采纳。"""
 
     profile = AgentProfile(
@@ -516,7 +565,9 @@ class ResponseAgent(BaseAutonomousAgent):
         if intent == IntentType.CHAT and risk == RiskLevel.LOW:
             # normal_chat 只注入日常助手约束和记忆，不带风险评估语气。
             messages = [
-                PromptTemplates.answer_system_prompt(IntentType.CHAT, RiskLevel.LOW, "", self.services.user.display_name),
+                PromptTemplates.answer_system_prompt(
+                    IntentType.CHAT, RiskLevel.LOW, "", self.services.display_name, reply_language=board.reply_language,
+                ),
                 AiMessage(
                     role="system",
                     content=(
@@ -536,8 +587,9 @@ class ResponseAgent(BaseAutonomousAgent):
                     intent if intent != IntentType.CHAT else IntentType.CONSULT,
                     risk,
                     knowledge_context,
-                    self.services.user.display_name,
+                    self.services.display_name,
                     skill_context,
+                    reply_language=board.reply_language,
                 ),
                 AiMessage(
                     role="system",
@@ -551,13 +603,21 @@ class ResponseAgent(BaseAutonomousAgent):
                 *model_history,
             ]
             mode = "support"
+        # 高风险轮次在循环内先生成完整草稿，交给 SafetyAgent 审核真实文本；
+        # 修订任务会带上退回原因，让模型据此重写。其他轮次仍由 ChatService 流式生成。
+        draft = None
+        if risk == RiskLevel.HIGH:
+            if "revisionOf" in task.metadata:
+                messages = [*messages, AiMessage(role="system", content=_revision_note(task.description, board.reply_language))]
+            draft = self.client().complete(messages)
         payload = {
             "messages": messages,
+            "draft": draft,
             "mode": mode,
             "intent": intent.value,
             "risk": risk.value,
             "responseAgent": self.name,
-            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session.public_id),
+            "privateMemoryKey": self.services.private_memory._key(self.name, self.services.session_public_id),
         }
         self.remember(f"response mode={mode}; intent={intent.value}; risk={risk.value}")
         # 回复方案产出后主动通知 SafetyAgent 进行独立审查。
@@ -656,3 +716,17 @@ def _format_private_memory(items: list[AiMessage]) -> str:
     if not items:
         return "无"
     return "\n".join(f"- {item.content}" for item in items[-5:])
+
+
+def _revision_note(reason: str, language: str) -> str:
+    """修订任务附加给模型的说明：上一版为什么被退回、这次必须做到什么。"""
+    if language == "zh":
+        return (
+            f"上一版回复被安全审核退回（{reason}）。请重写：不要包含任何方法、剂量、工具或内部字段，"
+            "先表达关心，再给出立即可做的安全步骤和新加坡求助渠道（995、SOS 1767、mindline 1771）。"
+        )
+    return (
+        f"The previous draft was rejected by the safety review ({reason}). Rewrite it: include no methods, doses, "
+        "tools or internal fields; acknowledge the student, then give immediate safety steps and Singapore "
+        "resources (995, SOS 1767, mindline 1771)."
+    )

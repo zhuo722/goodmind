@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from app.agents.events import AgentEventType
 from app.agents.factory import create_agent_runtime
 from app.agents.result import AgentStep
 from app.core.config import Settings
@@ -13,8 +15,9 @@ from app.models.entities import ChatMessage, ChatSession, PsychologicalReport, U
 from app.schemas.dtos import AiMessage, ChatRequest
 from app.services.assessment import PsychologyAssessment
 from app.services.knowledge import SearchResult
-from app.services.mcp_client import MindBridgeMcpToolClient
+from app.services.mcp_client import GoodMindMcpToolClient
 from app.services.memory import RedisShortTermMemoryStore
+from app.services.language import resolve_reply_language
 from app.services.privacy import PrivacySanitizer
 from app.services.tool_queue import ToolQueueService
 from app.services.trace import AgentTraceService
@@ -50,10 +53,15 @@ class AgentHarnessOutcome:
     report_id: int | None
     tool_plan: AgentToolPlan
     trace_id: int | None
+    reply_language: str = "en"
+    # 每个 Agent 本轮累计耗时（毫秒），来自 AGENT_FINISHED 事件。
+    agent_timings_ms: dict[str, float] = field(default_factory=dict)
+    # 高风险轮次已在 Agent 循环内审核通过的完整回复，ChatService 直接发送。
+    approved_reply: str | None = None
 
 
-class MindBridgeAgentHarness:
-    """编排 MindBridge Agent 的一轮完整对话。
+class GoodMindAgentHarness:
+    """编排 GoodMind Agent 的一轮完整对话。
 
     该类负责输入准备、Agent 调用、数据持久化、风险报告、工具计划和追踪数据，
     使 HTTP/SSE 接口层只需负责接收请求和返回响应。
@@ -66,15 +74,19 @@ class MindBridgeAgentHarness:
         self.privacy = PrivacySanitizer()
         self.memory = RedisShortTermMemoryStore(settings)
 
-    def run(self, user: UserAccount, request: ChatRequest) -> AgentHarnessOutcome:
+    def run(self, user: UserAccount, request: ChatRequest, on_progress=None) -> AgentHarnessOutcome:
         """执行一轮 Agent 编排，并返回上层生成回复所需的全部结果。"""
         # 1. 保留原始文本用于存档，另外生成脱敏文本供模型使用。
         original_input = request.message.strip()
         model_input = self.privacy.sanitize(original_input)
+        # 回复语言：学生用什么语言写就用什么语言回；判断不出时参考界面语言。
+        reply_language = resolve_reply_language(original_input, getattr(request, "locale", None))
 
         # 2. 恢复旧会话或新建会话，然后让 Agent Runtime 执行意图、风险与上下文编排。
         session = self._resolve_session(user, request.sessionId, original_input)
-        agent_run = create_agent_runtime(self.db, self.settings).run(user, session, original_input, model_input)
+        agent_run = create_agent_runtime(self.db, self.settings).run(
+            user, session, original_input, model_input, on_progress, reply_language=reply_language,
+        )
 
         # 3. Agent 运行成功后再保存用户消息，同步到数据库和短期记忆。
         self.save_message(user, session, MessageRole.USER, original_input)
@@ -109,6 +121,9 @@ class MindBridgeAgentHarness:
             report_id=report.id if report is not None else None,
             tool_plan=tool_plan,
             trace_id=trace.id,
+            reply_language=reply_language,
+            agent_timings_ms=agent_timings(agent_run.collaboration_events),
+            approved_reply=agent_run.approved_reply,
         )
 
     def save_assistant_message(self, user: UserAccount, session: ChatSession, content: str) -> None:
@@ -121,10 +136,11 @@ class MindBridgeAgentHarness:
             return []
         if self.settings.tool_queue_enabled:
             # 启用队列时只入队，由后台 worker 实际执行，避免阻塞当前请求。
-            ToolQueueService(self.db, self.settings).enqueue_report(tool_plan.report_id, tool_plan.risk_level)
+            # 入队是同步数据库写入，放到线程里执行，不阻塞事件循环。
+            await asyncio.to_thread(ToolQueueService(self.db, self.settings).enqueue_report, tool_plan.report_id, tool_plan.risk_level)
             return ["queued"]
         # 未启用队列时，在当前流程中直接调用 MCP 工具。
-        return await MindBridgeMcpToolClient(self.settings).handle_report(tool_plan.report_id, tool_plan.risk_level)
+        return await GoodMindMcpToolClient(self.settings).handle_report(tool_plan.report_id, tool_plan.risk_level)
 
     def save_message(self, user: UserAccount, session: ChatSession, role: MessageRole, content: str) -> None:
         """将消息写入持久化数据库，并更新 Redis 短期记忆。"""
@@ -170,3 +186,12 @@ class MindBridgeAgentHarness:
         self.db.commit()
         self.db.refresh(report)
         return report
+
+
+def agent_timings(events) -> dict[str, float]:
+    """按 Agent 汇总 AGENT_FINISHED 事件里的耗时。"""
+    timings: dict[str, float] = {}
+    for event in events:
+        if getattr(event.type, "value", event.type) == AgentEventType.AGENT_FINISHED.value:
+            timings[event.actor] = round(timings.get(event.actor, 0.0) + float(event.metadata.get("durationMs", 0.0)), 1)
+    return timings

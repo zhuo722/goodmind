@@ -1,17 +1,18 @@
 from fastapi import FastAPI
 
 from app.api.routes import router
-from app.core.bootstrap import create_schema, seed_data
+from app.core.bootstrap import create_schema, seed_data, validate_for_startup
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.services.tool_queue import get_tool_queue_worker
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="MindBridge Python", version="0.1.0")
+    app = FastAPI(title="GoodMind Python", version="0.1.0")
 
     @app.on_event("startup")
     def startup() -> None:
+        validate_for_startup(get_settings())
         create_schema()
         db = SessionLocal()
         try:

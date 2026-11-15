@@ -5,17 +5,21 @@ from app.models.entities import PsychologicalReport
 from app.services.tools import ToolOrchestrationService
 
 try:
-    from mcp.server.fastmcp import FastMCP
-except Exception as exc:  # pragma: no cover
-    raise RuntimeError("请先安装 requirements.txt 中的 mcp 依赖") from exc
+    # mcp 2.x 把 FastMCP 更名为 MCPServer，装饰器和 stdio run() 用法不变。
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:
+    try:
+        from mcp.server.fastmcp import FastMCP
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError("请先安装 requirements.txt 中的 mcp 依赖") from exc
 
 
-mcp = FastMCP("mindbridge-python-tools")
+mcp = FastMCP("goodmind-python-tools")
 
 
 @mcp.tool()
-def mindbridge_excel_report(report_id: int) -> str:
-    """Write one psychological risk report into the MindBridge Excel ledger."""
+def goodmind_excel_report(report_id: int) -> str:
+    """Write one psychological risk report into the GoodMind Excel ledger."""
     create_schema()
     db = SessionLocal()
     try:
@@ -29,8 +33,8 @@ def mindbridge_excel_report(report_id: int) -> str:
 
 
 @mcp.tool()
-def mindbridge_case_create(report_id: int) -> str:
-    """Create or return the active MindBridge risk case for one psychological report."""
+def goodmind_case_create(report_id: int) -> str:
+    """Create or return the active GoodMind risk case for one psychological report."""
     create_schema()
     db = SessionLocal()
     try:
@@ -44,8 +48,8 @@ def mindbridge_case_create(report_id: int) -> str:
 
 
 @mcp.tool()
-def mindbridge_alert_send(case_id: int) -> str:
-    """Send or record the counselor alert for one MindBridge risk case."""
+def goodmind_alert_send(case_id: int) -> str:
+    """Send or record the counselor alert for one GoodMind risk case."""
     create_schema()
     db = SessionLocal()
     try:
@@ -61,8 +65,8 @@ def mindbridge_alert_send(case_id: int) -> str:
 
 
 @mcp.tool()
-def mindbridge_alert_ack(case_id: int, actor: str, note: str = "") -> str:
-    """Mark a MindBridge risk case as acknowledged by a counselor or administrator."""
+def goodmind_alert_ack(case_id: int, actor: str, note: str = "") -> str:
+    """Mark a GoodMind risk case as acknowledged by a counselor or administrator."""
     create_schema()
     db = SessionLocal()
     try:
@@ -75,8 +79,8 @@ def mindbridge_alert_ack(case_id: int, actor: str, note: str = "") -> str:
 
 
 @mcp.tool()
-def mindbridge_case_note_add(case_id: int, actor: str, note: str) -> str:
-    """Append a follow-up note to a MindBridge risk case."""
+def goodmind_case_note_add(case_id: int, actor: str, note: str) -> str:
+    """Append a follow-up note to a GoodMind risk case."""
     create_schema()
     db = SessionLocal()
     try:
@@ -89,7 +93,7 @@ def mindbridge_case_note_add(case_id: int, actor: str, note: str) -> str:
 
 
 @mcp.tool()
-def mindbridge_alert_notify(report_id: int) -> str:
+def goodmind_alert_notify(report_id: int) -> str:
     """Send a high-risk alert email and record the notification result for one psychological report."""
     create_schema()
     db = SessionLocal()

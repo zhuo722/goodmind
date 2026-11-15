@@ -19,6 +19,8 @@ class AgentEventType(str, Enum):
     FINAL_ACCEPTED = "FINAL_ACCEPTED"
     ROUND_STARTED = "ROUND_STARTED"
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+    # 每次 Agent.act() 结束都记录一次耗时（metadata.durationMs），用于延迟分析。
+    AGENT_FINISHED = "AGENT_FINISHED"
 
 
 class TaskStatus(str, Enum):
@@ -124,6 +126,8 @@ class CollaborationBlackboard:
     session_id: str = ""
     user_input: str = ""
     model_input: str = ""
+    # 本轮回复必须使用的语言（"en" / "zh"），由 Harness 根据学生输入判定。
+    reply_language: str = "en"
     tasks: dict[str, AgentTask] = field(default_factory=dict)
     messages: tuple[AgentMessage, ...] = field(default_factory=tuple)
     artifacts: tuple[AgentArtifact, ...] = field(default_factory=tuple)

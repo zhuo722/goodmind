@@ -7,13 +7,8 @@ export interface Profile {
   username: string;
   displayName: string;
   roles: Authority[];
-}
-
-export interface StoredAuth {
-  token: string;
-  username: string;
-  displayName: string;
-  roles: Authority[];
+  /** A temporary account created for a visitor who chose not to sign in. */
+  guest?: boolean;
 }
 
 export interface HealthStatus {
@@ -82,6 +77,7 @@ export interface KnowledgeStatus {
   databaseChunks: number;
   vectorAvailable: boolean;
   vectorChunks?: number;
+  languageChunks?: { zh: number; en: number; other: number };
 }
 
 export interface KnowledgeIngestResult {
@@ -89,9 +85,62 @@ export interface KnowledgeIngestResult {
   chunks: number;
 }
 
+/** Neutral progress stages streamed while the agents work; they never reveal risk. */
+export type ChatStage = "reading" | "reflecting" | "gathering" | "composing";
+
 export type ChatStreamEvent =
+  | { type: "progress"; stage: ChatStage }
   | { type: "meta"; sessionId: string }
   | { type: "token"; content: string }
+  | { type: "replace"; content: string }
   | { type: "error"; message: string }
   | { type: "done" };
 
+
+export interface CaseNote {
+  id: number;
+  caseId: number;
+  actor: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface AgentStepRecord {
+  kind?: string;
+  step?: number;
+  agent?: string;
+  action?: string;
+  observation?: string;
+  type?: string;
+  actor?: string;
+  message?: string;
+  title?: string;
+  status?: string;
+  owner?: string;
+  artifactKind?: string;
+  confidence?: number;
+}
+
+export interface RetrievedKnowledge {
+  chunk_id?: number | null;
+  source: string;
+  content: string;
+  score: number;
+}
+
+export interface AgentTrace {
+  id: number;
+  sessionId: string;
+  reportId?: number | null;
+  username: string;
+  intent: string;
+  riskLevel: string;
+  originalInput: string;
+  sanitizedInput: string;
+  memoryBrief: string;
+  agentSteps: AgentStepRecord[];
+  retrievedKnowledge: RetrievedKnowledge[];
+  responseMessages: { role: string; content: string }[];
+  assessment: Record<string, unknown>;
+  createdAt: string;
+}

@@ -16,7 +16,7 @@ from app.agents.autonomous import (
     SafetyAgent,
     UnderstandingAgent,
 )
-from app.agents.coordinator import EventDrivenCoordinator
+from app.agents.coordinator import EventDrivenCoordinator, ProgressObserver
 from app.agents.events import AgentEvent, AgentEventType, CollaborationBlackboard
 from app.agents.registry import AgentRegistry
 from app.agents.result import AgentRunResult, AgentStep
@@ -49,7 +49,15 @@ class EventDrivenAgentRuntimeService:
         self.model_registry = AgentModelRegistry(settings)
         self.private_memory = AgentPrivateMemory(settings)
 
-    def run(self, user: UserAccount, session: ChatSession, original_input: str, model_input: str) -> AgentRunResult:
+    def run(
+        self,
+        user: UserAccount,
+        session: ChatSession,
+        original_input: str,
+        model_input: str,
+        on_progress: ProgressObserver | None = None,
+        reply_language: str = "en",
+    ) -> AgentRunResult:
         services = AgentRuntimeServices(
             db=self.db,
             settings=self.settings,
@@ -60,6 +68,9 @@ class EventDrivenAgentRuntimeService:
             memory=self.memory,
             private_memory=self.private_memory,
             knowledge=self.knowledge,
+            # 在主线程读取 ORM 属性，Agent（包括并行的）只拿纯值。
+            session_public_id=session.public_id,
+            display_name=user.display_name,
         )
         coordinator_agent = CoordinatorAgent(services)
         agents = [
@@ -74,6 +85,7 @@ class EventDrivenAgentRuntimeService:
             session_id=session.public_id,
             user_input=original_input,
             model_input=model_input,
+            reply_language=reply_language,
         )
         board = board.append_event(
             AgentEvent(
@@ -83,7 +95,7 @@ class EventDrivenAgentRuntimeService:
             )
         )
         registry = AgentRegistry(agents)
-        final_board = EventDrivenCoordinator(registry, coordinator_agent, self.settings).run(board)
+        final_board = EventDrivenCoordinator(registry, coordinator_agent, self.settings, observer=on_progress).run(board)
         return self._to_result(final_board, user)
 
     def _to_result(self, board: CollaborationBlackboard, user: UserAccount) -> AgentRunResult:
@@ -101,7 +113,7 @@ class EventDrivenAgentRuntimeService:
         if accepted:
             response_messages = accepted.payload.get("messages") or []
         if not response_messages:
-            response_messages = self._fallback_messages(intent, risk, user.display_name, board.model_input)
+            response_messages = self._fallback_messages(intent, risk, user.display_name, board.model_input, board.reply_language)
         assessment = risk_artifact.payload.get("assessment") if risk_artifact else None
         return AgentRunResult(
             intent=intent,
@@ -114,6 +126,7 @@ class EventDrivenAgentRuntimeService:
             collaboration_events=list(board.events),
             collaboration_tasks=list(board.tasks.values()),
             collaboration_artifacts=list(board.artifacts),
+            approved_reply=_approved_reply(board),
         )
 
     def _select_intent(self, board: CollaborationBlackboard) -> IntentType:
@@ -141,9 +154,11 @@ class EventDrivenAgentRuntimeService:
             return RiskLevel.HIGH
         return highest
 
-    def _fallback_messages(self, intent: IntentType, risk: RiskLevel, display_name: str, model_input: str) -> list[AiMessage]:
+    def _fallback_messages(
+        self, intent: IntentType, risk: RiskLevel, display_name: str, model_input: str, reply_language: str = "en",
+    ) -> list[AiMessage]:
         return [
-            PromptTemplates.answer_system_prompt(intent, risk, "", display_name),
+            PromptTemplates.answer_system_prompt(intent, risk, "", display_name, reply_language=reply_language),
             AiMessage(role="user", content=model_input),
         ]
 
@@ -155,6 +170,16 @@ class EventDrivenAgentRuntimeService:
                 detail = f"{detail}; artifact={event.artifact_id}" if detail else f"artifact={event.artifact_id}"
             steps.append(AgentStep(index, event.actor, event.type.value, detail))
         return steps
+
+
+def _approved_reply(board: CollaborationBlackboard) -> str | None:
+    """返回已验收回复对应的、通过安全审核的草稿全文（只有高风险轮次会有）。"""
+    if not board.final_artifact_id:
+        return None
+    for review in reversed(board.artifacts_by_kind("safety_review")):
+        if review.metadata.get("responseArtifactId") == board.final_artifact_id and review.payload.get("approved"):
+            return review.payload.get("finalText")
+    return None
 
 
 def _compact_json(value: Any) -> str:

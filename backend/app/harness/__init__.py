@@ -1,2 +1,2 @@
-"""MindBridge engineering harness package."""
+"""GoodMind engineering harness package."""
 

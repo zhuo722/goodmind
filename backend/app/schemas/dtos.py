@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+    # 可选：声明登录入口。学生入口不签发管理员会话，工作台入口不签发学生会话。
+    audience: Optional[Literal["student", "staff"]] = None
 
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1)
     sessionId: Optional[str] = None
+    # 前端界面语言，仅在消息本身判断不出语言时（例如纯表情）作为回复语言的依据。
+    locale: Optional[Literal["en", "zh"]] = None
 
 
 class ChatStreamEvent(BaseModel):
     sessionId: Optional[str] = None
     content: Optional[str] = None
     message: Optional[str] = None
+    # progress 事件的阶段名（reading / reflecting / gathering / composing），不含任何风险信息。
+    stage: Optional[str] = None
     type: str
 
 
