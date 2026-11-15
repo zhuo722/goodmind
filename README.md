@@ -178,6 +178,12 @@ PYTHONPATH=backend AI_PROVIDER=mock KNOWLEDGE_VECTOR_ENABLED=false \
 python -m unittest discover -s backend/tests
 ```
 
+接真实模型时可以测端到端延迟（会消耗少量额度），报告写到 `target/latency-eval-<label>.json`，包含首字时间 P50/P95、首字之前的模型调用次数和每个 Agent 的耗时：
+
+```bash
+PYTHONPATH=backend python -m app.latency_eval.runner --label local --repeat 2
+```
+
 前端不引入测试框架，使用静态检查和生产构建验证：
 
 ```bash
