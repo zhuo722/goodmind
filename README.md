@@ -105,23 +105,27 @@ docker compose down
 
 不要随意运行 `docker compose down -v`，它会删除 MySQL 和 Redis volume 中的数据。
 
-## 部署到 Render（公网）
+## 部署到 Render（公网，免费）
 
-仓库根目录的 `render.yaml` 是 Render Blueprint，全部资源都在新加坡区域：
+仓库根目录的 `Dockerfile` 把前后端打成一个镜像：Next.js 监听 `$PORT` 对外提供服务，FastAPI 只监听容器内的 `127.0.0.1:8000`，两者任一退出容器都会退出并由平台重启。`render.yaml` 用它部署成 Render 新加坡区域的一个免费 Web 服务：
 
-| 资源 | 类型 | 说明 |
+| 资源 | 套餐 | 说明 |
 | --- | --- | --- |
-| `goodmind-web` | Web Service（Docker） | 公网入口，Next.js 通过私有网络把 `/api/*` 转发给后端 |
-| `goodmind-api` | Private Service（Docker） | FastAPI 后端，没有公网地址 |
-| `goodmind-db` | Render Postgres | 业务数据；代码同时支持 MySQL（本地）和 Postgres（Render） |
-| `goodmind-kv` | Render Key Value | 短期记忆和记忆摘要缓存 |
+| `goodmind` | Render Web Service（free） | 前端加后端，单容器；512 MB 限制下实测约 130 MB |
+| `goodmind-kv` | Render Key Value（free） | 短期记忆和记忆摘要缓存 |
+| 数据库 | Neon Postgres（free） | 业务数据。不用 Render 的免费 Postgres，因为它 30 天后过期 |
+
+免费档的代价：闲置 15 分钟后服务休眠，之后第一次访问约需一分钟唤醒；容器文件系统不持久，所以 Excel 台账只是演示用途，业务数据都在 Neon 里。检索只用 BM25（评测里的命中率就是这个配置测的），避免每次唤醒都重新生成向量。
 
 部署步骤：
 
-1. 在 Render 控制台选择 **New → Blueprint**，连接这个 GitHub 仓库，选择要部署的分支。
-2. 在审核页确认各资源的套餐和费用；提示输入 `OPENAI_API_KEY` 时填入自己的 key。
-3. 应用后等待构建完成，访问 `goodmind-web` 的 `onrender.com` 地址。
-4. 管理员初始密码由 Render 随机生成，在 `goodmind-api` 的 Environment 页查看 `SEED_ADMIN_PASSWORD`。
+1. 在 Neon 新建项目，区域选 AWS Asia Pacific (Singapore)，复制连接串（`postgresql://…?sslmode=require`）。
+2. 在 Render 控制台选择 **New → Blueprint**，连接这个 GitHub 仓库，选择要部署的分支。
+3. 提示输入 `DATABASE_URL` 时填 Neon 连接串，`OPENAI_API_KEY` 填自己的 key。
+4. 应用后等待构建完成，访问 `goodmind` 服务的 `onrender.com` 地址。
+5. 管理员初始密码由 Render 随机生成，在服务的 Environment 页查看 `SEED_ADMIN_PASSWORD`。
+
+需要常驻、不休眠的话，`deploy/render.paid.yaml` 是付费版布局（公网前端加私有后端、Render Postgres），创建 Blueprint 时把文件路径改成它即可。
 
 生产模式（`APP_ENV=production`）的保护措施：
 
