@@ -43,8 +43,6 @@ class DemoAgent:
             name=name,
             capabilities=frozenset({capability}),
             system_prompt=f"{name} prompt",
-            memory_policy="private",
-            model_profile=name,
         )
         self.confidence = confidence
 
@@ -110,15 +108,14 @@ class RegistryAndCoordinatorTests(unittest.TestCase):
 class AgentModelRegistryTests(unittest.TestCase):
     def test_agent_can_override_model_without_changing_global_default(self):
         settings = SimpleNamespace(
-            ai_provider="ollama",
-            ollama_model="default-model",
-            openai_model="default-openai",
+            ai_provider="openai",
+            openai_model="default-model",
             ai_temperature=0.35,
             ai_max_tokens=512,
             agent_model_understanding_model="small-understanding-model",
-            agent_model_understanding_provider="ollama",
+            agent_model_understanding_provider="openai",
             agent_model_safety_model="safety-model",
-            agent_model_safety_provider="ollama",
+            agent_model_safety_provider="openai",
         )
 
         registry = AgentModelRegistry(settings)

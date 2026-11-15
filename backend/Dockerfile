@@ -14,7 +14,6 @@ RUN pip install --no-cache-dir -r backend/requirements.txt
 
 COPY backend/app ./backend/app
 COPY backend/skills ./backend/skills
-COPY backend/models/goodmind-qwen2.5-7b-ft/Modelfile ./backend/models/goodmind-qwen2.5-7b-ft/Modelfile
 
 ENV PYTHONPATH=/workspace/backend
 

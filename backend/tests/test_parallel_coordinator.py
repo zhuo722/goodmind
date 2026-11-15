@@ -16,8 +16,6 @@ class TimedAgent:
             name=name,
             capabilities=frozenset({capability}),
             system_prompt=name,
-            memory_policy="private",
-            model_profile=name,
         )
         self.confidence = confidence
         self.delay = delay

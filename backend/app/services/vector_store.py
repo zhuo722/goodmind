@@ -210,4 +210,3 @@ class ChromaKnowledgeStore:
 
 
 # 保留旧类名别名，避免其他模块或部署脚本的现有导入失效。
-ChromaKnowledgeVectorStore = ChromaKnowledgeStore

@@ -73,5 +73,5 @@ export function isAdmin(profile: Pick<Profile, "roles">): boolean {
 }
 
 export function displayModel(model?: string): string {
-  return model?.includes("goodmind-qwen2.5-7b-ft") ? "Fine-tuned Qwen2.5-7B" : model || "mock";
+  return model === "goodmind-4b" ? "Fine-tuned Qwen3-4B" : model || "mock";
 }

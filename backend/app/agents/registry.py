@@ -20,9 +20,6 @@ class AgentProfile:
     name: str
     capabilities: frozenset[AgentCapability] = field(default_factory=frozenset)
     system_prompt: str = ""
-    memory_policy: str = "none"
-    model_profile: str = "default"
-    tool_permissions: frozenset[str] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True)

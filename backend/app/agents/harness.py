@@ -30,11 +30,6 @@ class AgentToolPlan:
     report_id: int | None
     risk_level: str | None
 
-    @property
-    def requires_tools(self) -> bool:
-        # 只有产生了心理报告，才需要调度后续通知等工具。
-        return self.report_id is not None
-
 
 @dataclass
 class AgentHarnessOutcome:
@@ -52,7 +47,6 @@ class AgentHarnessOutcome:
     retrieved_knowledge: list[SearchResult]
     report_id: int | None
     tool_plan: AgentToolPlan
-    trace_id: int | None
     reply_language: str = "en"
     # 每个 Agent 本轮累计耗时（毫秒），来自 AGENT_FINISHED 事件。
     agent_timings_ms: dict[str, float] = field(default_factory=dict)
@@ -120,7 +114,6 @@ class GoodMindAgentHarness:
             retrieved_knowledge=agent_run.retrieved_knowledge,
             report_id=report.id if report is not None else None,
             tool_plan=tool_plan,
-            trace_id=trace.id,
             reply_language=reply_language,
             agent_timings_ms=agent_timings(agent_run.collaboration_events),
             approved_reply=agent_run.approved_reply,

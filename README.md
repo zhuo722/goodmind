@@ -15,7 +15,7 @@ GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使�
 - Agent：`Coordinator`、`Understanding`、`Safety`、`Context`、`Response` 独立协作。
 - 数据：MySQL 保存完整业务数据，Redis 保存短期记忆，Chroma/BM25 提供知识检索。
 - 双语：界面、回复语言和知识库均支持中英文。内置知识库位于 `backend/app/knowledge/zh/` 与 `en/`（各 11 篇），来源名带语言前缀；检索时同语言资料优先，异语言资料降权兜底。回复语言跟随学生输入，判断不出时参考界面语言。
-- 模型：支持 Mock、OpenAI-compatible API（包括 DeepSeek）和 Ollama。
+- 模型：Mock（默认，不需要任何 key），或任何 OpenAI 兼容接口：DeepSeek、OpenAI、本地 llama.cpp / Ollama。
 
 ## 架构与目录
 
@@ -28,7 +28,6 @@ GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使�
 backend/
 ├── app/          # FastAPI、Agents、业务服务与知识库
 ├── skills/       # Agent Skills
-├── models/       # 本地模型描述文件
 ├── tests/        # Python unittest
 └── Dockerfile
 frontend/
@@ -136,7 +135,7 @@ docker compose down
 
 ## 模型配置
 
-首次运行建议在 `.env` 使用 Mock：
+默认就是 Mock，不需要任何 key，没有 `.env` 也能启动：
 
 ```env
 AI_PROVIDER=mock
@@ -176,15 +175,16 @@ EMBEDDING_API_KEY=your_openai_api_key
 OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
-Ollama 配置示例：
+本地模型同样走 OpenAI 兼容接口，例如 Ollama 或 llama.cpp 的 `llama-server`：
 
 ```env
-AI_PROVIDER=ollama
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-OLLAMA_MODEL=goodmind-qwen2.5-7b-ft:latest
+AI_PROVIDER=openai
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1   # Ollama；llama-server 默认是 http://127.0.0.1:8080/v1
+OPENAI_API_KEY=local
+OPENAI_MODEL=qwen3:4b
 ```
 
-本地模型权重放在 `backend/models/goodmind-qwen2.5-7b-ft/`，不要提交 GGUF 文件。
+自己微调的模型见下一节；GGUF 权重不要提交到 Git。
 
 ## 微调回复模型
 

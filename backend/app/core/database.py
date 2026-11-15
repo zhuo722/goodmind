@@ -1,5 +1,5 @@
 from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.core.config import get_settings
 
@@ -44,6 +44,3 @@ def get_db():
     finally:
         db.close()       # 无论是否报错，都关闭会话
 
-
-def session_scope() -> Session:
-    return SessionLocal()

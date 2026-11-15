@@ -176,9 +176,6 @@ class UnderstandingAgent(BaseAutonomousAgent):
             "你是 UnderstandingAgent。你只负责理解用户当前请求，输出意图、主题、置信度和理由，"
             "不生成最终回复，不做风险处置。"
         ),
-        memory_policy="private_intent_history",
-        model_profile="understanding",
-        tool_permissions=frozenset({"llm.intent"}),
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
@@ -262,9 +259,6 @@ class SafetyAgent(BaseAutonomousAgent):
             "你是 SafetyAgent。你独立评估风险，并审查候选回复是否安全。"
             "你可以发布 SAFETY_OVERRIDE；你不生成最终回复。"
         ),
-        memory_policy="private_safety_ledger",
-        model_profile="safety",
-        tool_permissions=frozenset({"llm.risk", "rules.high_risk", "response.review"}),
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
@@ -333,7 +327,6 @@ class SafetyAgent(BaseAutonomousAgent):
         risk = _risk_level(board)
         # response_proposal 保存的是将交给大模型的消息列表，先合并后检查安全指引。
         messages = response.payload.get("messages", [])
-        combined = "\n".join(getattr(message, "content", str(message)) for message in messages)
         approved = True
         reason = "response proposal satisfies current safety constraints"
         # 高风险回复方案必须带上危机处理规则（用固定标记判断，与提示词语言无关），否则拒绝验收。
@@ -392,9 +385,6 @@ class ContextAgent(BaseAutonomousAgent):
             "你是 ContextAgent。你只负责为本轮协作提供上下文，包括私有记忆、会话摘要、RAG 证据和 skill 约束。"
             "你不判断最终答案是否可采纳。"
         ),
-        memory_policy="private_context_memory",
-        model_profile="context",
-        tool_permissions=frozenset({"redis.memory", "mysql.messages", "rag.retrieve", "skills.read"}),
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
@@ -526,9 +516,6 @@ class ResponseAgent(BaseAutonomousAgent):
             "你是 ResponseAgent。你根据黑板上的意图、风险、上下文和安全约束提出候选回复 prompt，"
             "但最终是否采纳由 CoordinatorAgent 决定。"
         ),
-        memory_policy="private_response_strategy",
-        model_profile="response",
-        tool_permissions=frozenset({"llm.response_plan"}),
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:
@@ -618,9 +605,6 @@ class CoordinatorAgent(BaseAutonomousAgent):
         system_prompt=(
             "你是 CoordinatorAgent。你不规定固定 Agent 顺序；你只维护任务板、预算、安全门槛、冲突仲裁和最终采纳。"
         ),
-        memory_policy="private_coordination_trace",
-        model_profile="coordinator",
-        tool_permissions=frozenset({"taskboard.write", "blackboard.accept"}),
     )
 
     def decide(self, task: AgentTask, board: CollaborationBlackboard) -> AgentDecision:

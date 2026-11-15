@@ -72,14 +72,11 @@ class AgentModelRegistry:
         settings.ai_provider = profile.provider
         settings.ai_temperature = profile.temperature
         settings.ai_max_tokens = profile.max_tokens
-        # AiClient 会根据 provider 读取对应的模型字段。
         if profile.provider == "openai":
             settings.openai_model = profile.model
             if profile.base_url:
                 settings.openai_base_url = profile.base_url
                 settings.openai_api_key = profile.api_key or settings.openai_api_key
-        else:
-            settings.ollama_model = profile.model
         return AiClient(settings)
 
     def _setting(self, name: str, fallback: Any) -> Any:
@@ -100,8 +97,6 @@ class AgentModelRegistry:
             return configured
         if provider == "openai":
             return getattr(self.settings, "openai_model", "gpt-4o-mini")
-        if provider == "ollama":
-            return getattr(self.settings, "ollama_model", "goodmind-qwen2.5-7b-ft:latest")
         return "mock"
 
 

@@ -29,9 +29,6 @@ class GoodMindSkill:
     path: Path
     metadata: dict[str, str] = field(default_factory=dict)
 
-    def prompt_context(self) -> str:
-        return f"应用 skill: {self.name}\n{self.body.strip()}"
-
     def compact_context(self) -> str:
         """只保留要点列表，用于每轮回复的提示词（省 token）。"""
         bullets = [line.strip() for line in self.body.splitlines() if line.strip().startswith("- ")]
@@ -165,9 +162,6 @@ class GoodMindSkillLibrary:
             names.append("academic_stress_planning")
         return _dedupe(names)
 
-    @staticmethod
-    def high_risk_safety_plan_prompt() -> str:
-        return GoodMindSkillLibrary.registry().get_required("high_risk_safety_plan").prompt_context()
 
     @staticmethod
     def counselor_handoff_summary(report: PsychologicalReport, user: UserAccount | None) -> str:

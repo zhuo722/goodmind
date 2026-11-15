@@ -144,7 +144,11 @@ class PromptTemplates:
 
 
 class AiClient:
-    """统一封装 Ollama、OpenAI 兼容接口和本地 mock 三种模型后端。"""
+    """统一封装 OpenAI 兼容接口和本地 mock 两种模型后端。
+
+    DeepSeek、OpenAI、llama.cpp 的 llama-server、Ollama（/v1）都提供 OpenAI 兼容接口，
+    所以真实模型只走这一条路径；mock 用于本地开发和测试。
+    """
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -152,8 +156,6 @@ class AiClient:
     def complete(self, messages: list[AiMessage]) -> str:
         """发起非流式请求，等待模型生成完整文本后一次返回。"""
         provider = self.settings.ai_provider.lower()
-        if provider == "ollama":
-            return self._ollama(messages, stream=False)
         if provider == "openai":
             return self._openai(messages, stream=False)
         return self._mock(messages)
@@ -161,10 +163,6 @@ class AiClient:
     async def stream(self, messages: list[AiMessage]):
         """按配置选择模型后端，并将生成的文本片段逐个向上层交付。"""
         provider = self.settings.ai_provider.lower()
-        if provider == "ollama":
-            async for token in self._ollama_stream(messages):
-                yield token
-            return
         if provider == "openai":
             async for token in self._openai_stream(messages):
                 yield token
@@ -173,37 +171,6 @@ class AiClient:
         text = self._mock(messages)
         for chunk in split_text(text, 12):
             yield chunk
-
-    def _ollama(self, messages: list[AiMessage], stream: bool) -> str:
-        # Ollama /api/chat 接口使用 messages 传递多轮对话。
-        payload = {
-            "model": self.settings.ollama_model,
-            "messages": [m.model_dump() for m in messages],
-            "stream": stream,
-            "options": {"temperature": self.settings.ai_temperature, "num_predict": self.settings.ai_max_tokens},
-        }
-        response = httpx.post(f"{self.settings.ollama_base_url}/api/chat", json=payload, timeout=60)
-        response.raise_for_status()
-        return response.json()["message"]["content"]
-
-    async def _ollama_stream(self, messages: list[AiMessage]):
-        payload = {
-            "model": self.settings.ollama_model,
-            "messages": [m.model_dump() for m in messages],
-            "stream": True,
-            "options": {"temperature": self.settings.ai_temperature, "num_predict": self.settings.ai_max_tokens},
-        }
-        async with httpx.AsyncClient(timeout=60) as client:
-            async with client.stream("POST", f"{self.settings.ollama_base_url}/api/chat", json=payload) as response:
-                response.raise_for_status()
-                # Ollama 每行返回一个 JSON 对象，content 是本次新增的文本片段。
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    data = json.loads(line)
-                    token = data.get("message", {}).get("content", "")
-                    if token:
-                        yield token
 
     def _openai(self, messages: list[AiMessage], stream: bool) -> str:
         # 这里调用 OpenAI Chat Completions 兼容接口，密钥放在 Bearer 请求头中。

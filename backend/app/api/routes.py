@@ -15,7 +15,6 @@ from app.services.auth import AuthService, GuestAccessDisabled, InvalidCredentia
 from app.services.chat import ChatService
 from app.services.rate_limit import get_chat_limiter
 from app.services.knowledge import KnowledgeService
-from app.services.model_assets import finetuned_model_status
 from app.services.report import ReportService
 from app.services.skills import GoodMindSkillLibrary
 
@@ -132,14 +131,13 @@ async def chat_stream(
 def agent_status(user: Annotated[UserAccount, Depends(current_user)]):
     settings = get_settings()
     provider = settings.ai_provider.lower()
-    model = settings.ollama_model if provider == "ollama" else settings.openai_model if provider == "openai" else "mock"
+    model = settings.openai_model if provider == "openai" else "mock"
     framework = agent_framework_status(settings)
     return {
         "provider": provider,
         "model": model,
-        "realModelEnabled": provider in {"ollama", "openai"},
+        "realModelEnabled": provider == "openai",
         "agentFramework": framework,
-        "finetunedModel": finetuned_model_status(settings),
         "agents": [
             {"name": "CoordinatorAgent", "status": "READY", "description": "维护任务板、预算、安全门槛、冲突仲裁和最终采纳"},
             {"name": "UnderstandingAgent", "status": "READY", "description": "独立理解用户输入，发布 intent artifact"},

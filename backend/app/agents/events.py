@@ -9,7 +9,6 @@ class AgentEventType(str, Enum):
     TURN_STARTED = "TURN_STARTED"
     TASK_CREATED = "TASK_CREATED"
     TASK_CLAIMED = "TASK_CLAIMED"
-    TASK_RELEASED = "TASK_RELEASED"
     TASK_CLOSED = "TASK_CLOSED"
     MESSAGE_SENT = "MESSAGE_SENT"
     ARTIFACT_PUBLISHED = "ARTIFACT_PUBLISHED"
@@ -26,7 +25,6 @@ class AgentEventType(str, Enum):
 class TaskStatus(str, Enum):
     OPEN = "OPEN"
     CLAIMED = "CLAIMED"
-    BLOCKED = "BLOCKED"
     CLOSED = "CLOSED"
 
 
@@ -55,7 +53,6 @@ class AgentTask:
     required_capabilities: frozenset[str] = field(default_factory=frozenset)
     created_by: str = "CoordinatorAgent"
     claimed_by: tuple[str, ...] = field(default_factory=tuple)
-    depends_on: tuple[str, ...] = field(default_factory=tuple)
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def claim(self, agent_name: str) -> "AgentTask":
@@ -68,14 +65,6 @@ class AgentTask:
 
     def close(self) -> "AgentTask":
         return replace(self, status=TaskStatus.CLOSED)
-
-
-@dataclass(frozen=True)
-class AgentClaim:
-    agent: str
-    task_id: str
-    confidence: float
-    reason: str
 
 
 @dataclass(frozen=True)
@@ -206,12 +195,6 @@ class CollaborationBlackboard:
             if artifact.kind == kind and (owner is None or artifact.owner == owner):
                 return artifact
         return None
-
-    def messages_for(self, agent_name: str) -> list[AgentMessage]:
-        return [message for message in self.messages if message.recipient in {agent_name, "*"}]
-
-    def has_artifact(self, kind: str) -> bool:
-        return self.latest_artifact(kind) is not None
 
     def accepted_artifact(self) -> AgentArtifact | None:
         if not self.final_artifact_id:

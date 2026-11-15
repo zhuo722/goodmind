@@ -23,14 +23,10 @@ class Settings(BaseSettings):
     agent_model_context_model: str = ""
     agent_model_response_provider: str = ""
     agent_model_response_model: str = ""
-    ai_provider: str = "ollama"
+    # 默认 mock：没配 .env 也能启动；接真实模型时设为 openai（任何 OpenAI 兼容服务）
+    ai_provider: str = "mock"
     ai_temperature: float = 0.35
     ai_max_tokens: int = 512
-    ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "goodmind-qwen2.5-7b-ft:latest"
-    finetuned_model_name: str = "goodmind-qwen2.5-7b-ft:latest"
-    finetuned_model_dir: str = "backend/models/goodmind-qwen2.5-7b-ft"
-    finetuned_model_file: str = "goodmind-qwen2.5-7b-ft-q4_k_m.gguf"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
@@ -63,8 +59,6 @@ class Settings(BaseSettings):
     embedding_timeout_seconds: float = 30.0
     rag_eval_dataset: str = "backend/app/rag_eval/goodmind-rag-eval.json"
     rag_eval_output: str = "target/rag-eval-report.json"
-    rag_eval_enabled: bool = False
-    rag_eval_exit_after_run: bool = False
     intent_eval_dataset: str = "backend/app/intent_eval/goodmind-intent-eval.json"
     intent_eval_output: str = "target/intent-eval-report.json"
     response_eval_dataset: str = "backend/app/response_eval/goodmind-response-eval.json"

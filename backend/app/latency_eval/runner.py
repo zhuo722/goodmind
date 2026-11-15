@@ -166,7 +166,7 @@ def evaluate(label: str, repeat: int = 1) -> dict:
             "createdAt": datetime.now(CST).isoformat(),
             "label": label,
             "aiProvider": settings.ai_provider,
-            "model": settings.openai_model if settings.ai_provider == "openai" else settings.ollama_model,
+            "model": settings.openai_model if settings.ai_provider == "openai" else "mock",
             "repeat": repeat,
             "overall": summarise(rows),
             "firstTurn": summarise([r for r in rows if not r["withHistory"] and r["risk"] != "HIGH"]),

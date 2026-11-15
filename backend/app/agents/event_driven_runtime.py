@@ -37,7 +37,6 @@ class EventDrivenAgentRuntimeService:
     AgentRunResult contract consumed by the rest of the app.
     """
 
-    framework_name = "event_driven_multi_agent"
     max_steps = 8
 
     def __init__(self, db: Session, settings: Settings):
