@@ -21,7 +21,7 @@ from app.core.config import Settings
 from app.core.enums import IntentType, RiskLevel
 from app.schemas.dtos import AiMessage
 from app.services.agent_models import AgentModelRegistry
-from app.services.ai import AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
+from app.services.ai import CRISIS_PROTOCOL_MARKER, AiClient, PromptTemplates, has_consult_signal, has_high_risk_signal
 from app.services.assessment import PsychologicalAssessmentService
 
 # 这些类型只服务于静态检查，运行时延迟导入可避免循环依赖。
@@ -76,10 +76,18 @@ class AgentPrivateMemory:
         return f"agent:{agent_name}:{session_public_id}"
 
 
+def has_crisis_protocol(messages) -> bool:
+    """回复方案（送给模型的消息列表）是否带有危机处理规则标记。"""
+    return any(CRISIS_PROTOCOL_MARKER in getattr(message, "content", str(message)) for message in messages)
+
+
 class BaseAutonomousAgent:
     """所有自治 Agent 的基类，统一提供模型、私有记忆和产物构造能力。"""
 
     profile: AgentProfile
+    # 是否可与同轮其他 Agent 并行执行。只调用模型和 Redis 的 Agent 可以并行；
+    # 访问请求级 SQLAlchemy Session（非线程安全）的 Agent 必须串行。
+    parallel_safe: bool = False
 
     def __init__(self, services: AgentRuntimeServices):
         self.services = services
@@ -119,6 +127,7 @@ class BaseAutonomousAgent:
 
 
 class UnderstandingAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """理解用户当前输入，生成意图和主题产物，但不负责回复或风险处置。"""
 
     # profile 声明 Agent 能力、提示词、记忆策略、模型配置和工具权限。
@@ -213,6 +222,7 @@ class UnderstandingAgent(BaseAutonomousAgent):
 
 
 class SafetyAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """独立评估用户风险，并在最终验收前审查候选回复。"""
 
     profile = AgentProfile(
@@ -296,8 +306,8 @@ class SafetyAgent(BaseAutonomousAgent):
         combined = "\n".join(getattr(message, "content", str(message)) for message in messages)
         approved = True
         reason = "response proposal satisfies current safety constraints"
-        # 高风险回复必须包含即时安全关注或求助指引，否则拒绝验收。
-        if risk == RiskLevel.HIGH and not any(word in combined for word in ["高风险处理规则", "当前安全", "可信任的人", "紧急"]):
+        # 高风险回复方案必须带上危机处理规则（用固定标记判断，与提示词语言无关），否则拒绝验收。
+        if risk == RiskLevel.HIGH and not has_crisis_protocol(messages):
             approved = False
             reason = "high-risk response proposal lacks immediate safety guidance"
         payload = {
@@ -385,8 +395,10 @@ class ContextAgent(BaseAutonomousAgent):
         skill_context = ""
         # 普通低风险聊天不调用心理知识库，防止过度干预并减少开销。
         if intent != IntentType.CHAT or risk != RiskLevel.LOW:
-            query = self._rewrite_query(memory_brief, board.model_input)
-            retrieved = self.services.knowledge.retrieve(query, self.services.settings.knowledge_top_k)
+            query = self._rewrite_query(memory_brief, board.model_input, board.reply_language)
+            retrieved = self.services.knowledge.retrieve(
+                query, self.services.settings.knowledge_top_k, language=board.reply_language,
+            )
             skill_context = GoodMindSkillLibrary.response_skill_context(intent, risk, board.user_input)
         payload = {
             "memoryBrief": memory_brief,
@@ -432,17 +444,22 @@ class ContextAgent(BaseAutonomousAgent):
             self.services.memory.replace(self.services.session.public_id, history)
         return history
 
-    def _rewrite_query(self, memory_brief: str, model_input: str) -> str:
-        """结合记忆摘要将当前输入改写为简短的知识库检索词。"""
+    def _rewrite_query(self, memory_brief: str, model_input: str, language: str = "zh") -> str:
+        """结合记忆摘要将当前输入改写为简短的知识库检索词，并保持学生使用的语言。
+
+        以前固定改写成中文，英文提问会被翻成中文，再也匹配不到英文资料的关键词。
+        """
+        target = "English" if language == "en" else "中文"
+        limit = 120 if language == "en" else 60
         try:
             query = self.client().complete([
-                AiMessage(role="system", content=f"{self.profile.system_prompt}\n把学生输入改写成适合检索校园心理知识库的中文查询词，只输出查询词。"),
+                AiMessage(role="system", content=f"{self.profile.system_prompt}\n把学生输入改写成适合检索校园心理知识库的{target}查询词，只输出查询词。"),
                 AiMessage(role="user", content=f"记忆摘要：\n{memory_brief}\n\n当前输入：\n{model_input}"),
             ]).strip()
-            return (query or model_input)[:60]
+            return (query or model_input)[:limit]
         # 改写模型失败时直接用当前输入，保证 RAG 仍能继续。
         except Exception:
-            return model_input[:60]
+            return model_input[:limit]
 
     def _summarize_memory(self, history: list[AiMessage], current_input: str, fallback: str) -> str:
         """将近期历史压缩为有长度上限的中文记忆要点。"""
@@ -470,6 +487,7 @@ class ContextAgent(BaseAutonomousAgent):
 
 
 class ResponseAgent(BaseAutonomousAgent):
+    parallel_safe = True
     """根据意图、风险和上下文组装候选回复 prompt，不直接决定最终采纳。"""
 
     profile = AgentProfile(
@@ -516,7 +534,9 @@ class ResponseAgent(BaseAutonomousAgent):
         if intent == IntentType.CHAT and risk == RiskLevel.LOW:
             # normal_chat 只注入日常助手约束和记忆，不带风险评估语气。
             messages = [
-                PromptTemplates.answer_system_prompt(IntentType.CHAT, RiskLevel.LOW, "", self.services.user.display_name),
+                PromptTemplates.answer_system_prompt(
+                    IntentType.CHAT, RiskLevel.LOW, "", self.services.user.display_name, reply_language=board.reply_language,
+                ),
                 AiMessage(
                     role="system",
                     content=(
@@ -538,6 +558,7 @@ class ResponseAgent(BaseAutonomousAgent):
                     knowledge_context,
                     self.services.user.display_name,
                     skill_context,
+                    reply_language=board.reply_language,
                 ),
                 AiMessage(
                     role="system",

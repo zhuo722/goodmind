@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -8,9 +8,10 @@ from app.agents.factory import agent_framework_status
 from app.agents.event_driven_runtime import EventDrivenAgentRuntimeService
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.security import current_user, require_admin
+from app.core.security import current_user, require_admin, session_token_from
 from app.models.entities import UserAccount
-from app.schemas.dtos import KnowledgeIngestRequest, KnowledgeIngestResponse, ChatRequest, authority
+from app.schemas.dtos import KnowledgeIngestRequest, KnowledgeIngestResponse, ChatRequest, LoginRequest, authority
+from app.services.auth import AuthService, InvalidCredentials, TooManyAttempts, WrongAudience
 from app.services.chat import ChatService
 from app.services.knowledge import KnowledgeService
 from app.services.model_assets import finetuned_model_status
@@ -25,14 +26,55 @@ def health():
     return {"status": "UP"}
 
 
-@router.get("/api/profile")
-def profile(user: Annotated[UserAccount, Depends(current_user)]):
+def _profile(user: UserAccount) -> dict:
     return {
         "id": user.id,
         "username": user.username,
         "displayName": user.display_name,
         "roles": [authority(role) for role in user.roles],
     }
+
+
+@router.post("/api/auth/login")
+def login(body: LoginRequest, request: Request, response: Response, db: Annotated[Session, Depends(get_db)]):
+    """校验凭据，签发服务端会话，并写入 HttpOnly Cookie；响应体同时返回 token 供脚本使用。"""
+    settings = get_settings()
+    client = request.client.host if request.client else "unknown"
+    try:
+        user, token = AuthService(db, settings).login(body.username, body.password, client, body.audience)
+    except TooManyAttempts as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except InvalidCredentials as exc:
+        raise HTTPException(401, "Incorrect username or password") from exc
+    except WrongAudience as exc:
+        raise HTTPException(403, "This account can't sign in here") from exc
+    response.set_cookie(
+        settings.auth_cookie_name,
+        token,
+        max_age=settings.auth_session_ttl_hours * 3600,
+        httponly=True,
+        secure=settings.auth_cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+    return {**_profile(user), "token": token}
+
+
+@router.post("/api/auth/logout", status_code=204)
+def logout(request: Request, response: Response, db: Annotated[Session, Depends(get_db)]):
+    """吊销当前会话并清除 Cookie；未登录时也返回 204，便于前端无条件调用。"""
+    settings = get_settings()
+    token = session_token_from(request)
+    if token:
+        AuthService(db, settings).revoke(token)
+    response.delete_cookie(settings.auth_cookie_name, path="/")
+    response.status_code = 204
+    return response
+
+
+@router.get("/api/profile")
+def profile(user: Annotated[UserAccount, Depends(current_user)]):
+    return _profile(user)
 
 # 注册一个 POST 接口
 @router.post("/api/chat/stream")
@@ -44,7 +86,13 @@ async def chat_stream(
     if "ROLE_ADMIN" in user.roles:
         raise HTTPException(403, "管理员账号只能查看后台记录，不能发起学生对话。")
     service = ChatService(db, get_settings())
-    return StreamingResponse(service.stream_chat(user, request), media_type="text/event-stream")
+    return StreamingResponse(
+        service.stream_chat(user, request),
+        media_type="text/event-stream",
+        # no-transform：禁止中间层（Next.js 的 gzip、CDN）压缩或缓冲 SSE，否则事件会攒到结束才一起送达；
+        # X-Accel-Buffering：同样关闭 Nginx 的响应缓冲。
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/api/agent/status")

@@ -124,6 +124,8 @@ class CollaborationBlackboard:
     session_id: str = ""
     user_input: str = ""
     model_input: str = ""
+    # 本轮回复必须使用的语言（"en" / "zh"），由 Harness 根据学生输入判定。
+    reply_language: str = "en"
     tasks: dict[str, AgentTask] = field(default_factory=dict)
     messages: tuple[AgentMessage, ...] = field(default_factory=tuple)
     artifacts: tuple[AgentArtifact, ...] = field(default_factory=tuple)

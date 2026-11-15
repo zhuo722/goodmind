@@ -5,9 +5,13 @@ from app.models.entities import PsychologicalReport
 from app.services.tools import ToolOrchestrationService
 
 try:
-    from mcp.server.fastmcp import FastMCP
-except Exception as exc:  # pragma: no cover
-    raise RuntimeError("请先安装 requirements.txt 中的 mcp 依赖") from exc
+    # mcp 2.x 把 FastMCP 更名为 MCPServer，装饰器和 stdio run() 用法不变。
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:
+    try:
+        from mcp.server.fastmcp import FastMCP
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError("请先安装 requirements.txt 中的 mcp 依赖") from exc
 
 
 mcp = FastMCP("goodmind-python-tools")

@@ -9,6 +9,21 @@ import httpx
 from app.core.config import Settings
 from app.core.enums import IntentType, RiskLevel
 from app.schemas.dtos import AiMessage
+from app.services.language import detect_language
+
+
+# 高风险处理规则的固定标记。SafetyAgent 用它确认回复方案带上了危机处理规则，
+# 与提示词的语言无关（以前靠中文关键词判断，换成英文提示词就会失效）。
+CRISIS_PROTOCOL_MARKER = "[crisis-protocol:v1]"
+
+LANGUAGE_DIRECTIVES = {
+    "en": "Reply language: English. Always write your reply to the student in English, even when the retrieved knowledge or these instructions are in Chinese.",
+    "zh": "回复语言：简体中文。即使检索到的资料或指令是英文，也必须用简体中文回复学生。",
+}
+
+
+def language_directive(language: str) -> str:
+    return LANGUAGE_DIRECTIVES.get(language, LANGUAGE_DIRECTIVES["en"])
 
 
 class PromptTemplates:
@@ -39,22 +54,29 @@ class PromptTemplates:
         ]
 
     @staticmethod
-    def answer_system_prompt(intent: IntentType, risk: RiskLevel, context: str, display_name: str, skill_context: str = "") -> AiMessage:
+    def answer_system_prompt(
+        intent: IntentType,
+        risk: RiskLevel,
+        context: str,
+        display_name: str,
+        skill_context: str = "",
+        reply_language: str = "en",
+    ) -> AiMessage:
         # 普通闲聊不注入心理评估语气，避免对日常问题过度分析。
         if intent == IntentType.CHAT:
             content = (
                 "你是 GoodMind，一个面向学生的日常陪伴与校园生活助手。"
                 "普通学习、编程、校园事务和通用问题请自然、准确、直接地回答。"
                 "不要主动做心理测评，不要输出风险等级、心理标签、诊断结论或报告口吻。"
-                f"学生显示名：{display_name}"
+                f"学生显示名：{display_name}\n{language_directive(reply_language)}"
             )
             return AiMessage(role="system", content=content)
         crisis_rule = ""
         if risk == RiskLevel.HIGH:
             # 高风险时额外约束回复方式，但不把内部风险标签暴露给学生。
             crisis_rule = (
-                "\n高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
-                "学校辅导员/心理中心或当地紧急救助；不提供任何危险操作细节。"
+                f"\n{CRISIS_PROTOCOL_MARKER} 高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
+                "NTU 大学心理咨询中心（UCC）、SOS 1767 或紧急救护 995；不提供任何危险操作细节。"
             )
         content = (
             "你是 GoodMind，一个面向学生的校园心理关怀智能体。"
@@ -62,6 +84,7 @@ class PromptTemplates:
             "不要向学生输出风险等级、报告分数或后台标签。"
             "优先基于检索知识回答；知识不足时明确说明并给出安全通用建议。"
             f"\n学生显示名：{display_name}\n检索知识：\n{context}\n\n可用 skill 指引：\n{skill_context or '无'}{crisis_rule}"
+            f"\n{language_directive(reply_language)}"
         )
         return AiMessage(role="system", content=content)
 
@@ -216,17 +239,44 @@ class AiClient:
             if has_consult_signal(last):
                 return "CONSULT"
             return "CHAT"
+        # mock 也遵守回复语言指令，和真实模型的行为保持一致。
+        english = LANGUAGE_DIRECTIVES["zh"] not in system and (
+            LANGUAGE_DIRECTIVES["en"] in system or detect_language(last) != "zh"
+        )
         if "high_risk_safety_plan" in system and has_high_risk_signal(last):
-            return "我听到你现在已经痛苦到觉得撑不下去了。现在最重要的是先让你不要一个人扛：请马上联系身边可信任的人，或者直接联系辅导员、学校心理中心、校园保卫/当地紧急服务。接下来 10 分钟，请先把自己移到有人在的地方，并把可能伤害自己的东西放远一点。如果可以，回我一句：你现在身边有没有可以马上联系或走过去找的人？"
+            if english:
+                return (
+                    "I hear that you're in so much pain right now that it feels like you can't keep going. The most important thing "
+                    "is that you don't carry this alone: please reach out to someone you trust right now, or call SOS on 1767 (24/7). "
+                    "If you're in immediate danger, call 995. For the next ten minutes, try to move somewhere other people are around, "
+                    "and put anything you could hurt yourself with out of reach. If you can, tell me: is there someone you could contact "
+                    "or go to right now?"
+                )
+            return "我听到你现在已经痛苦到觉得撑不下去了。现在最重要的是先让你不要一个人扛：请马上联系身边可信任的人，或者直接拨打 SOS 1767（24 小时）；有紧急危险请拨 995。接下来 10 分钟，请先把自己移到有人在的地方，并把可能伤害自己的东西放远一点。如果可以，回我一句：你现在身边有没有可以马上联系或走过去找的人？"
         if "当前由 ResponseAgent 以 support mode" in system:
-            return "我听到你最近压力很大，还影响到了睡眠，这种状态确实会让人很消耗。你可以先做两件小事：今晚把最担心的事情写成清单，先只选一个最小步骤处理；睡前 30 分钟把手机和学习任务放远一点，用缓慢呼吸或热水澡帮身体降下来。如果这种失眠持续一周以上，建议联系学校心理中心或辅导员一起看一看。"
+            if english:
+                return (
+                    "It sounds like you've been under a lot of pressure lately, and it's started to affect your sleep. That really wears "
+                    "you down. Two small things to try: tonight, write your biggest worries on a list and pick just one small step for "
+                    "tomorrow; and for the last 30 minutes before bed, put your phone and coursework away and let your body slow down with "
+                    "slow breathing or a warm shower. If the sleeplessness lasts more than a week, it's worth booking a chat with the NTU "
+                    "University Counselling Centre (UCC)."
+                )
+            return "我听到你最近压力很大，还影响到了睡眠，这种状态确实会让人很消耗。你可以先做两件小事：今晚把最担心的事情写成清单，先只选一个最小步骤处理；睡前 30 分钟把手机和学习任务放远一点，用缓慢呼吸或热水澡帮身体降下来。如果这种失眠持续一周以上，建议预约 NTU 心理咨询中心（UCC）一起看一看。"
         if "当前由 ResponseAgent 以 normal_chat mode" in system:
+            if english:
+                return "I'm here. Let's break this down — start with the part you most want to sort out."
             return "我在。这个问题可以直接拆开来看，我们先从你最想解决的那一部分开始。"
         if "ContextAgent" in system and "SUFFICIENT" in system:
             return "SUFFICIENT"
         if "ContextAgent" in system:
             return last[:40] or "校园心理支持"
-        return "我在。先把你现在最具体的困扰说出来，我们可以一步一步拆开。如果情况已经影响安全，请马上联系身边可信任的人或学校心理中心。"
+        if english:
+            return (
+                "I'm here. Start with the most specific thing that's bothering you right now, and we can take it one step at a time. "
+                "If you feel unsafe, please reach out to someone you trust, or call SOS on 1767."
+            )
+        return "我在。先把你现在最具体的困扰说出来，我们可以一步一步拆开。如果情况已经影响安全，请马上联系身边可信任的人，或拨打 SOS 1767。"
 
 
 def format_history(history: list[AiMessage]) -> str:

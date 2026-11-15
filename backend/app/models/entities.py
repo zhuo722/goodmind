@@ -14,6 +14,19 @@ def now() -> datetime:
     return datetime.utcnow()
 
 
+class AuthSession(Base):
+    """服务端登录会话。只保存 token 的 SHA-256 摘要，数据库泄露也无法直接冒用会话。"""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user_accounts.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, default=None)
+
+
 class UserAccount(Base):
     """用户账号表，保存登录身份、显示名和角色信息。"""
 

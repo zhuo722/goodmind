@@ -212,7 +212,7 @@ class ToolOrchestrationService:
         handoff = case.handoff_summary if case else GoodMindSkillLibrary.counselor_handoff_summary(report, user)
         return "\n".join(
             [
-                "GoodMind 检测到一条高风险心理预警，请尽快安排辅导员或管理员跟进。",
+                "GoodMind 检测到一条高风险心理预警，请 NTU 关怀团队尽快跟进。",
                 "",
                 f"个案ID：{case.id}" if case else "个案ID：未创建",
                 f"报告ID：{report.id}",

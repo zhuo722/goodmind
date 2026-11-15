@@ -16,7 +16,7 @@ from app.agents.autonomous import (
     SafetyAgent,
     UnderstandingAgent,
 )
-from app.agents.coordinator import EventDrivenCoordinator
+from app.agents.coordinator import EventDrivenCoordinator, ProgressObserver
 from app.agents.events import AgentEvent, AgentEventType, CollaborationBlackboard
 from app.agents.registry import AgentRegistry
 from app.agents.result import AgentRunResult, AgentStep
@@ -49,7 +49,15 @@ class EventDrivenAgentRuntimeService:
         self.model_registry = AgentModelRegistry(settings)
         self.private_memory = AgentPrivateMemory(settings)
 
-    def run(self, user: UserAccount, session: ChatSession, original_input: str, model_input: str) -> AgentRunResult:
+    def run(
+        self,
+        user: UserAccount,
+        session: ChatSession,
+        original_input: str,
+        model_input: str,
+        on_progress: ProgressObserver | None = None,
+        reply_language: str = "en",
+    ) -> AgentRunResult:
         services = AgentRuntimeServices(
             db=self.db,
             settings=self.settings,
@@ -74,6 +82,7 @@ class EventDrivenAgentRuntimeService:
             session_id=session.public_id,
             user_input=original_input,
             model_input=model_input,
+            reply_language=reply_language,
         )
         board = board.append_event(
             AgentEvent(
@@ -83,7 +92,7 @@ class EventDrivenAgentRuntimeService:
             )
         )
         registry = AgentRegistry(agents)
-        final_board = EventDrivenCoordinator(registry, coordinator_agent, self.settings).run(board)
+        final_board = EventDrivenCoordinator(registry, coordinator_agent, self.settings, observer=on_progress).run(board)
         return self._to_result(final_board, user)
 
     def _to_result(self, board: CollaborationBlackboard, user: UserAccount) -> AgentRunResult:
@@ -101,7 +110,7 @@ class EventDrivenAgentRuntimeService:
         if accepted:
             response_messages = accepted.payload.get("messages") or []
         if not response_messages:
-            response_messages = self._fallback_messages(intent, risk, user.display_name, board.model_input)
+            response_messages = self._fallback_messages(intent, risk, user.display_name, board.model_input, board.reply_language)
         assessment = risk_artifact.payload.get("assessment") if risk_artifact else None
         return AgentRunResult(
             intent=intent,
@@ -141,9 +150,11 @@ class EventDrivenAgentRuntimeService:
             return RiskLevel.HIGH
         return highest
 
-    def _fallback_messages(self, intent: IntentType, risk: RiskLevel, display_name: str, model_input: str) -> list[AiMessage]:
+    def _fallback_messages(
+        self, intent: IntentType, risk: RiskLevel, display_name: str, model_input: str, reply_language: str = "en",
+    ) -> list[AiMessage]:
         return [
-            PromptTemplates.answer_system_prompt(intent, risk, "", display_name),
+            PromptTemplates.answer_system_prompt(intent, risk, "", display_name, reply_language=reply_language),
             AiMessage(role="user", content=model_input),
         ]
 

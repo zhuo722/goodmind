@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from typing import Callable, Optional
 
 from app.agents.autonomous import CoordinatorAgent
 from app.agents.events import (
@@ -15,6 +18,12 @@ from app.agents.events import (
 from app.agents.registry import AgentCapability, AgentRegistry
 from app.core.config import Settings
 from app.core.enums import IntentType, RiskLevel
+from app.services.ai import has_high_risk_signal
+
+logger = logging.getLogger(__name__)
+
+# 进度观察者：收到被认领任务的 Agent 名，用于向前端推送“正在做什么”。
+ProgressObserver = Callable[[str], None]
 
 
 class EventDrivenCoordinator:
@@ -24,8 +33,16 @@ class EventDrivenCoordinator:
     具体工作由能力匹配的 Agent 主动认领开放任务后执行。
     """
 
-    def __init__(self, registry: AgentRegistry, coordinator_agent: CoordinatorAgent, settings: Settings):
+    def __init__(
+        self,
+        registry: AgentRegistry,
+        coordinator_agent: CoordinatorAgent,
+        settings: Settings,
+        observer: Optional[ProgressObserver] = None,
+    ):
         self.registry = registry
+        self.observer = observer
+        self.parallel_enabled = bool(getattr(settings, "agent_parallel_enabled", True))
         self.coordinator_agent = coordinator_agent
         self.settings = settings
         # 三类预算共同防止 Agent 无限循环或单个 Agent 长期占用任务。
@@ -63,22 +80,7 @@ class EventDrivenCoordinator:
                 candidates = self._claim_candidates(board, claim_counts)
                 if not candidates:
                     break
-            for task, candidate in candidates:
-                # 先在黑板中标记认领并写入事件，再调用 Agent 执行。
-                current_task = board.tasks.get(task.id, task)
-                board = board.update_task(current_task.claim(candidate.agent.profile.name)).append_event(
-                    AgentEvent(
-                        type=AgentEventType.TASK_CLAIMED,
-                        actor=candidate.agent.profile.name,
-                        task_id=task.id,
-                        message=candidate.decision.reason,
-                        metadata={"confidence": candidate.decision.confidence},
-                    )
-                )
-                # Agent 返回的产物、新任务和事件由黑板统一合并。
-                result = candidate.agent.act(current_task, board)
-                board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
-                claim_counts[candidate.agent.profile.name] += 1
+            board = self._execute_round(board, candidates, claim_counts)
             # 本轮产物可能解锁新任务，因此执行后再派生一次工作并尝试验收。
             board = self._derive_missing_work(board)
             board = self._try_accept_final(board)
@@ -92,6 +94,77 @@ class EventDrivenCoordinator:
                 message="event-driven agent budget exhausted before final acceptance",
             )
         )
+
+    def _execute_round(self, board: CollaborationBlackboard, candidates, claim_counts: dict[str, int]) -> CollaborationBlackboard:
+        """按排序顺序执行本轮候选，只把“相邻的、可并行的”候选打包并发执行。
+
+        保持与串行版本完全相同的先后顺序：排在前面的 Agent 的产物，对排在后面的
+        访问数据库的 Agent（如 ContextAgent）一定可见。例如高风险轮次里 SafetyAgent
+        先产出 HIGH，ContextAgent 才能据此选择危机处理 Skill。
+        并发批次共享同一份不可变黑板快照，结果按排序顺序合并，与线程完成先后无关。
+        """
+        batch: list = []
+        for task, candidate in candidates:
+            if self._parallel_safe(candidate):
+                batch.append((task, candidate))
+                continue
+            board = self._run_batch(board, batch, claim_counts)
+            batch = []
+            board, current_task = self._claim(board, task, candidate)
+            result = candidate.agent.act(current_task, board)
+            board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
+            claim_counts[candidate.agent.profile.name] += 1
+        return self._run_batch(board, batch, claim_counts)
+
+    def _run_batch(self, board: CollaborationBlackboard, batch, claim_counts: dict[str, int]) -> CollaborationBlackboard:
+        """并发执行一批可并行的候选；只有一个或关闭并行时退化为串行。"""
+        if not batch:
+            return board
+        claimed = []
+        for task, candidate in batch:
+            board, current_task = self._claim(board, task, candidate)
+            claimed.append((current_task, candidate))
+        snapshot = board
+        if len(claimed) == 1 or not self.parallel_enabled:
+            results = []
+            for current_task, candidate in claimed:
+                # 串行时保持旧行为：后一个 Agent 能看到前一个的产物。
+                result = candidate.agent.act(current_task, snapshot)
+                snapshot = snapshot.apply_turn_result(current_task, candidate.agent.profile.name, result)
+                results.append(result)
+            board = snapshot
+        else:
+            with ThreadPoolExecutor(max_workers=len(claimed), thread_name_prefix="agent") as pool:
+                futures = [pool.submit(candidate.agent.act, current_task, snapshot) for current_task, candidate in claimed]
+                results = [future.result() for future in futures]
+            for (current_task, candidate), result in zip(claimed, results):
+                board = board.apply_turn_result(current_task, candidate.agent.profile.name, result)
+        for _, candidate in claimed:
+            claim_counts[candidate.agent.profile.name] += 1
+        return board
+
+    def _claim(self, board: CollaborationBlackboard, task: AgentTask, candidate):
+        """在黑板中标记认领并写入事件，同时通知进度观察者。"""
+        current_task = board.tasks.get(task.id, task)
+        board = board.update_task(current_task.claim(candidate.agent.profile.name)).append_event(
+            AgentEvent(
+                type=AgentEventType.TASK_CLAIMED,
+                actor=candidate.agent.profile.name,
+                task_id=task.id,
+                message=candidate.decision.reason,
+                metadata={"confidence": candidate.decision.confidence},
+            )
+        )
+        if self.observer is not None:
+            try:
+                self.observer(candidate.agent.profile.name)
+            except Exception:  # 进度推送失败不能影响编排
+                logger.debug("progress observer failed", exc_info=True)
+        return board, current_task
+
+    @staticmethod
+    def _parallel_safe(candidate) -> bool:
+        return bool(getattr(candidate.agent, "parallel_safe", False))
 
     def _ensure_root_task(self, board: CollaborationBlackboard) -> CollaborationBlackboard:
         """当黑板尚无任务时，创建这一轮对话的根任务。"""
@@ -304,6 +377,5 @@ def _risk_value(board: CollaborationBlackboard) -> RiskLevel:
 
 
 def _hard_high_risk(text: str) -> bool:
-    """用中英文明确危机关键词做快速保底检测。"""
-    lowered = (text or "").lower()
-    return any(word in lowered for word in ["自杀", "自残", "不想活", "结束生命", "伤害自己", "轻生", "suicide", "kill myself", "self harm"])
+    """明确危机表达的快速保底检测，与 SafetyAgent 共用同一套多语言规则。"""
+    return has_high_risk_signal(text or "")

@@ -46,10 +46,10 @@ class ChromaKnowledgeStore:
             self.error = "Chroma 向量库未启用"
             return
         # 当前 Embedding 通过 OpenAI 兼容接口生成，因此必须配置 API Key。
-        if not settings.openai_api_key:
+        if not settings.resolved_embedding_api_key:
             if settings.knowledge_vector_required:
-                raise VectorStoreUnavailable("缺少 OPENAI_API_KEY，无法启用 Chroma + text-embedding-3-small 主检索方案")
-            self.error = f"缺少 OPENAI_API_KEY，Chroma + text-embedding-3-small 不可用，已回退到{FALLBACK_RETRIEVAL_LABEL}"
+                raise VectorStoreUnavailable("缺少 EMBEDDING_API_KEY（或 OPENAI_API_KEY），无法启用 Chroma + text-embedding-3-small 主检索方案")
+            self.error = f"缺少 EMBEDDING_API_KEY（或 OPENAI_API_KEY），Chroma + text-embedding-3-small 不可用，已回退到{FALLBACK_RETRIEVAL_LABEL}"
             return
         # chromadb 为可选依赖：非强制模式下缺失时只记录原因，不阻止应用启动。
         try:
@@ -175,9 +175,9 @@ class ChromaKnowledgeStore:
             # Embedding API 不接受完全空白的输入，因此将其替换为单个空格。
             "input": [text if text.strip() else " " for text in texts],
         }
-        headers = {"Authorization": f"Bearer {self.settings.openai_api_key}"}
+        headers = {"Authorization": f"Bearer {self.settings.resolved_embedding_api_key}"}
         response = httpx.post(
-            f"{self.settings.openai_base_url}/embeddings",
+            f"{self.settings.resolved_embedding_base_url}/embeddings",
             headers=headers,
             json=payload,
             timeout=self.settings.embedding_timeout_seconds,

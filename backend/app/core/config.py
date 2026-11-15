@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+    # Embedding 可以和对话模型用不同的服务商（例如对话用 DeepSeek，它没有 embeddings 接口）。
+    # 留空时沿用上面的 OPENAI_BASE_URL / OPENAI_API_KEY。
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
     database_url: str = "mysql+pymysql://goodmind:goodmind@127.0.0.1:3306/goodmind?charset=utf8mb4"
     chat_history_limit: int = 10
     knowledge_top_k: int = 4
@@ -83,8 +87,24 @@ class Settings(BaseSettings):
     tool_queue_excel_workers: int = 1
     tool_queue_email_workers: int = 2
     alert_email_rate_limit_per_minute: int = 30
+    # 会话与登录安全
+    auth_cookie_name: str = "goodmind_session"
+    auth_cookie_secure: bool = False  # 生产环境走 HTTPS 时设为 true
+    auth_session_ttl_hours: int = 12
+    auth_login_max_failures: int = 5
+    auth_login_window_seconds: int = 300
+    # 同一轮内互不依赖、且不访问请求级数据库会话的 Agent 并行执行
+    agent_parallel_enabled: bool = True
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @property
+    def resolved_embedding_base_url(self) -> str:
+        return (self.embedding_base_url or self.openai_base_url).rstrip("/")
+
+    @property
+    def resolved_embedding_api_key(self) -> str:
+        return self.embedding_api_key or self.openai_api_key
 
     @property
     def project_root(self) -> Path:
