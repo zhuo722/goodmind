@@ -46,20 +46,16 @@ class MockReplyLanguageTests(unittest.TestCase):
         self.ai = AiClient(SimpleNamespace(ai_provider="mock"))
 
     def test_mock_follows_the_english_directive(self):
-        system = PromptTemplates.answer_system_prompt(IntentType.CONSULT, RiskLevel.MEDIUM, "", "Wei", reply_language="en")
         reply = self.ai.complete([
-            system,
-            AiMessage(role="system", content="当前由 ResponseAgent 以 support mode 提出回复方案。"),
+            *PromptTemplates.reply_messages(IntentType.CONSULT, RiskLevel.MEDIUM, "", "Wei", reply_language="en"),
             AiMessage(role="user", content="I'm stressed and can't sleep"),
         ])
 
         self.assertEqual(detect_language(reply), "en")
 
     def test_mock_follows_the_chinese_directive_even_for_an_english_message(self):
-        system = PromptTemplates.answer_system_prompt(IntentType.CHAT, RiskLevel.LOW, "", "Wei", reply_language="zh")
         reply = self.ai.complete([
-            system,
-            AiMessage(role="system", content="当前由 ResponseAgent 以 normal_chat mode 提出回复方案。"),
+            *PromptTemplates.reply_messages(IntentType.CHAT, RiskLevel.LOW, "", "Wei", reply_language="zh"),
             AiMessage(role="user", content="hello"),
         ])
 

@@ -7,6 +7,9 @@ from pathlib import Path
 from app.core.enums import IntentType, RiskLevel
 from app.models.entities import PsychologicalReport, UserAccount
 
+# 规则已并入固定提示词的 skill，不再逐轮注入。
+RULES_IN_BASE_PROMPT = frozenset({"supportive_response_baseline", "referral_resource_guidance"})
+
 
 class SkillLoadError(RuntimeError):
     pass
@@ -28,6 +31,11 @@ class GoodMindSkill:
 
     def prompt_context(self) -> str:
         return f"应用 skill: {self.name}\n{self.body.strip()}"
+
+    def compact_context(self) -> str:
+        """只保留要点列表，用于每轮回复的提示词（省 token）。"""
+        bullets = [line.strip() for line in self.body.splitlines() if line.strip().startswith("- ")]
+        return f"[skill: {self.name}]\n" + "\n".join(bullets or [self.body.strip()])
 
     def validation_issues(self) -> list[SkillValidationIssue]:
         issues: list[SkillValidationIssue] = []
@@ -128,9 +136,16 @@ class GoodMindSkillLibrary:
 
     @staticmethod
     def response_skill_context(intent: IntentType, risk: RiskLevel, text: str) -> str:
+        """本轮回复要用的 skill 指引，只保留要点。
+
+        基础支持和转介两个 skill 的规则已经写进固定提示词（PromptTemplates.reply_messages），
+        这里不再重复；其余 skill 只取 Workflow 下的要点，去掉 frontmatter 和标题。
+        """
         names = GoodMindSkillLibrary.response_skill_names(intent, risk, text)
         registry = GoodMindSkillLibrary.registry()
-        return "\n\n".join(registry.get_required(name).prompt_context() for name in names)
+        return "\n\n".join(
+            registry.get_required(name).compact_context() for name in names if name not in RULES_IN_BASE_PROMPT
+        )
 
     @staticmethod
     def response_skill_names(intent: IntentType, risk: RiskLevel, text: str) -> list[str]:

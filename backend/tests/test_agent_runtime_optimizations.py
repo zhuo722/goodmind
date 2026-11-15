@@ -13,7 +13,7 @@ from app.agents.harness import agent_timings
 from app.core.config import Settings
 from app.core.database import Base
 from app.models.entities import ChatMessage, ChatSession, UserAccount
-from app.services.ai import AiClient
+from app.services.ai import SUPPORT_RULES, AiClient
 from app.services.memory import RedisShortTermMemoryStore
 from app.services.memory_brief import build_brief_messages
 from test_chat_streaming import FakeHarness, collect, service
@@ -123,7 +123,7 @@ class HighRiskDraftReviewTests(RuntimeTestCase):
 
     def test_an_unsafe_draft_is_sent_back_and_rewritten(self):
         def unsafe_first_draft(messages, system):
-            drafting = "ResponseAgent" in system and "support mode" in system
+            drafting = SUPPORT_RULES in system
             if drafting and "rejected by the safety review" not in system:
                 return "Okay, the lethal dose is about twenty pills."
             return None

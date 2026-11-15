@@ -637,3 +637,58 @@ def extract_pdf(data: bytes) -> str:
 
     reader = PdfReader(BytesIO(data))
     return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+# 只给工作人员看的内部文档：风险分级和预警流程。它们服务于风险判断，不应出现在给学生的
+# 回复提示词里（既占 token，又会提高模型复述内部风险标签的可能）。
+INTERNAL_SOURCES = frozenset({"risk-policy.md"})
+# 一条回复提示词里参考资料的上限（估算 token），以及最多几段。
+REFERENCE_TOKEN_BUDGET = 650
+REFERENCE_MAX_PASSAGES = 3
+_SENTENCE_END = re.compile(r"[。！？.!?](?=\s|$)|[。！？]")
+
+
+def estimate_tokens(text: str) -> int:
+    """粗略估算 token 数：中日韩字符约 0.7 个 token，其他字符约 0.27 个。"""
+    cjk = sum(1 for ch in text if "\u3400" <= ch <= "\u9fff")
+    return int(cjk * 0.7 + (len(text) - cjk) * 0.27) + 1
+
+
+def is_internal_source(source: str) -> bool:
+    return source.rsplit("/", 1)[-1] in INTERNAL_SOURCES
+
+
+def format_reference_passages(
+    results: list["SearchResult"],
+    budget_tokens: int = REFERENCE_TOKEN_BUDGET,
+    max_passages: int = REFERENCE_MAX_PASSAGES,
+) -> str:
+    """把检索结果整理成回复提示词里的参考资料：跳过内部文档，按预算截断到完整句子。"""
+    lines: list[str] = []
+    remaining = budget_tokens
+    for item in results:
+        if len(lines) >= max_passages or remaining <= 40:
+            break
+        if is_internal_source(item.source):
+            continue
+        text = " ".join(item.content.split())
+        cost = estimate_tokens(text)
+        if cost > remaining:
+            text = _clip_to_sentence(text, int(len(text) * remaining / cost))
+            cost = estimate_tokens(text)
+        if not text:
+            continue
+        lines.append(f"- [{item.source}] {text}")
+        remaining -= cost
+    return "\n".join(lines)
+
+
+def _clip_to_sentence(text: str, limit: int) -> str:
+    """截到 limit 个字符以内，尽量停在句末；找不到合适的句末就直接截断。"""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    ends = [m.end() for m in _SENTENCE_END.finditer(head)]
+    if ends and ends[-1] >= limit // 2:
+        return head[: ends[-1]].strip()
+    return head.rstrip() + "…"

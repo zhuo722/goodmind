@@ -16,6 +16,25 @@ from app.services.language import detect_language
 # 与提示词的语言无关（以前靠中文关键词判断，换成英文提示词就会失效）。
 CRISIS_PROTOCOL_MARKER = "[crisis-protocol:v1]"
 
+NO_MEMORY = "无相关历史记忆。"
+
+# 心理支持模式的固定规则。原来 supportive_response_baseline 和 referral_resource_guidance
+# 两个 skill 每轮都整篇注入，这里把它们的要点并进固定规则，只写一次。
+SUPPORT_RULES = (
+    "你是 GoodMind，面向 NTU 学生的校园心理关怀助手。回复原则：\n"
+    "- 先用平实的话回应学生具体的感受或处境；温和、不评判，不轻描淡写，也不过度解读。\n"
+    "- 给一到两个具体可行的小步骤，不列长清单；最多问一个有助于下一步的问题。\n"
+    "- 不诊断、不给用药建议、不贴标签，不替代持证心理咨询师；不输出风险等级、分数或任何后台信息。\n"
+    "- 困扰持续、强烈或影响日常时，鼓励联系 NTU 大学心理咨询中心（UCC）或身边可信任的人；寻求支持是务实的下一步，不是失败。\n"
+    "- 电话、时间和政策只用参考资料里出现的，不要编造；资料不足时如实说明，给出安全的通用建议。\n"
+    "- 有即时危险时，优先紧急求助和身边的人，而不是普通预约。"
+)
+CHAT_RULES = (
+    "你是 GoodMind，面向 NTU 学生的日常陪伴与校园生活助手。"
+    "学习、编程、校园事务和一般问题请自然、准确、直接地回答。"
+    "不要主动做心理测评，不要输出风险等级、心理标签、诊断结论或报告口吻。"
+)
+
 LANGUAGE_DIRECTIVES = {
     "en": "Reply language: English. Always write your reply to the student in English, even when the retrieved knowledge or these instructions are in Chinese.",
     "zh": "回复语言：简体中文。即使检索到的资料或指令是英文，也必须用简体中文回复学生。",
@@ -54,6 +73,42 @@ class PromptTemplates:
         ]
 
     @staticmethod
+    def reply_messages(
+        intent: IntentType,
+        risk: RiskLevel,
+        knowledge: str,
+        display_name: str,
+        skill_context: str = "",
+        reply_language: str = "en",
+        memory_brief: str = "",
+    ) -> list[AiMessage]:
+        """最终回复的系统提示词，拆成"固定规则"和"本轮内容"两条。
+
+        固定规则只取决于模式和语言，放在最前面，本地推理服务（llama.cpp 等）可以跨轮复用
+        这段前缀的缓存；学生显示名、参考资料、指引和危机规则每轮都会变，放在后面。
+        """
+        support = intent != IntentType.CHAT or risk != RiskLevel.LOW
+        static = (SUPPORT_RULES if support else CHAT_RULES) + "\n" + language_directive(reply_language)
+        parts = [f"学生显示名：{display_name}"]
+        if support:
+            if knowledge.strip():
+                parts.append(f"参考资料：\n{knowledge.strip()}")
+            if skill_context.strip():
+                parts.append(f"本轮指引：\n{skill_context.strip()}")
+            if risk == RiskLevel.HIGH:
+                # 高风险时额外约束回复方式，但不把内部风险标签暴露给学生。
+                parts.append(
+                    f"{CRISIS_PROTOCOL_MARKER} 高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
+                    "NTU 大学心理咨询中心（UCC）、SOS 1767 或紧急救护 995；不提供任何危险操作细节。"
+                )
+        if memory_brief.strip() and memory_brief.strip() != NO_MEMORY:
+            parts.append(f"之前的对话要点：\n{memory_brief.strip()}")
+        return [
+            AiMessage(role="system", content=static),
+            AiMessage(role="system", content="\n\n".join(parts)),
+        ]
+
+    @staticmethod
     def answer_system_prompt(
         intent: IntentType,
         risk: RiskLevel,
@@ -62,31 +117,9 @@ class PromptTemplates:
         skill_context: str = "",
         reply_language: str = "en",
     ) -> AiMessage:
-        # 普通闲聊不注入心理评估语气，避免对日常问题过度分析。
-        if intent == IntentType.CHAT:
-            content = (
-                "你是 GoodMind，一个面向学生的日常陪伴与校园生活助手。"
-                "普通学习、编程、校园事务和通用问题请自然、准确、直接地回答。"
-                "不要主动做心理测评，不要输出风险等级、心理标签、诊断结论或报告口吻。"
-                f"学生显示名：{display_name}\n{language_directive(reply_language)}"
-            )
-            return AiMessage(role="system", content=content)
-        crisis_rule = ""
-        if risk == RiskLevel.HIGH:
-            # 高风险时额外约束回复方式，但不把内部风险标签暴露给学生。
-            crisis_rule = (
-                f"\n{CRISIS_PROTOCOL_MARKER} 高风险处理规则：先回应情绪，再关注当前安全；鼓励用户立刻联系身边可信任的人、"
-                "NTU 大学心理咨询中心（UCC）、SOS 1767 或紧急救护 995；不提供任何危险操作细节。"
-            )
-        content = (
-            "你是 GoodMind，一个面向学生的校园心理关怀智能体。"
-            "回答要共情、谨慎、非评判，不诊断疾病，不开药，不替代持证心理咨询师。"
-            "不要向学生输出风险等级、报告分数或后台标签。"
-            "优先基于检索知识回答；知识不足时明确说明并给出安全通用建议。"
-            f"\n学生显示名：{display_name}\n检索知识：\n{context}\n\n可用 skill 指引：\n{skill_context or '无'}{crisis_rule}"
-            f"\n{language_directive(reply_language)}"
-        )
-        return AiMessage(role="system", content=content)
+        """单条消息版本（兼容旧调用）：内容与 reply_messages 相同，只是合并成一条。"""
+        messages = PromptTemplates.reply_messages(intent, risk, context, display_name, skill_context, reply_language)
+        return AiMessage(role="system", content="\n\n".join(m.content for m in messages))
 
 
 class AiClient:
@@ -243,7 +276,7 @@ class AiClient:
         english = LANGUAGE_DIRECTIVES["zh"] not in system and (
             LANGUAGE_DIRECTIVES["en"] in system or detect_language(last) != "zh"
         )
-        if "high_risk_safety_plan" in system and has_high_risk_signal(last):
+        if CRISIS_PROTOCOL_MARKER in system and has_high_risk_signal(last):
             if english:
                 return (
                     "I hear that you're in so much pain right now that it feels like you can't keep going. The most important thing "
@@ -253,7 +286,7 @@ class AiClient:
                     "or go to right now?"
                 )
             return "我听到你现在已经痛苦到觉得撑不下去了。现在最重要的是先让你不要一个人扛：请马上联系身边可信任的人，或者直接拨打 SOS 1767（24 小时）；有紧急危险请拨 995。接下来 10 分钟，请先把自己移到有人在的地方，并把可能伤害自己的东西放远一点。如果可以，回我一句：你现在身边有没有可以马上联系或走过去找的人？"
-        if "当前由 ResponseAgent 以 support mode" in system:
+        if SUPPORT_RULES in system:
             if english:
                 return (
                     "It sounds like you've been under a lot of pressure lately, and it's started to affect your sleep. That really wears "
@@ -263,7 +296,7 @@ class AiClient:
                     "University Counselling Centre (UCC)."
                 )
             return "我听到你最近压力很大，还影响到了睡眠，这种状态确实会让人很消耗。你可以先做两件小事：今晚把最担心的事情写成清单，先只选一个最小步骤处理；睡前 30 分钟把手机和学习任务放远一点，用缓慢呼吸或热水澡帮身体降下来。如果这种失眠持续一周以上，建议预约 NTU 心理咨询中心（UCC）一起看一看。"
-        if "当前由 ResponseAgent 以 normal_chat mode" in system:
+        if CHAT_RULES in system:
             if english:
                 return "I'm here. Let's break this down — start with the part you most want to sort out."
             return "我在。这个问题可以直接拆开来看，我们先从你最想解决的那一部分开始。"

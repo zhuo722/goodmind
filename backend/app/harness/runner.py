@@ -440,7 +440,9 @@ def run_standard_skills_harness(context: HarnessContext) -> dict:
         RiskLevel.LOW,
         "我最近焦虑、失眠，考试压力也很大。",
     )
-    expect("应用 skill: anxiety_grounding_support" in context_text, "response context did not include standard skill body")
+    expect("[skill: anxiety_grounding_support]" in context_text, "response context did not include standard skill body")
+    # 基础支持和转介的规则已并入固定提示词，不应再逐轮重复注入。
+    expect("[skill: supportive_response_baseline]" not in context_text, "baseline skill is repeated in every reply prompt")
 
     # 高风险场景仅允许基础支持和高风险安全计划，避免其他指引稀释紧急响应。
     high_risk_names = GoodMindSkillLibrary.response_skill_names(

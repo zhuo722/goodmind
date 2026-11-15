@@ -557,52 +557,27 @@ class ResponseAgent(BaseAutonomousAgent):
         context = board.latest_artifact("context")
         context_payload = context.payload if context else {}
         model_history = context_payload.get("modelHistory") or [AiMessage(role="user", content=board.model_input)]
-        memory_brief = context_payload.get("memoryBrief") or "无相关历史记忆。"
+        memory_brief = context_payload.get("memoryBrief") or ""
         knowledge = context_payload.get("retrievedKnowledge") or []
         skill_context = context_payload.get("skillContext") or ""
-        # 将 RAG 结果整理为带来源的文本证据，供心理支持 prompt 引用。
-        knowledge_context = "\n\n".join(f"- [{item.source}] {item.content}" for item in knowledge)
-        if intent == IntentType.CHAT and risk == RiskLevel.LOW:
-            # normal_chat 只注入日常助手约束和记忆，不带风险评估语气。
-            messages = [
-                PromptTemplates.answer_system_prompt(
-                    IntentType.CHAT, RiskLevel.LOW, "", self.services.display_name, reply_language=board.reply_language,
-                ),
-                AiMessage(
-                    role="system",
-                    content=(
-                        f"{self.profile.system_prompt}\n"
-                        f"当前由 ResponseAgent 以 normal_chat mode 提出回复方案。\n"
-                        f"私有记忆：\n{_format_private_memory(self.private_memory())}\n"
-                        f"记忆摘要：\n{memory_brief}"
-                    ),
-                ),
-                *model_history,
-            ]
-            mode = "normal_chat"
-        else:
-            # support 模式增加检索知识、Skill 指引以及与风险匹配的安全规则。
-            messages = [
-                PromptTemplates.answer_system_prompt(
-                    intent if intent != IntentType.CHAT else IntentType.CONSULT,
-                    risk,
-                    knowledge_context,
-                    self.services.display_name,
-                    skill_context,
-                    reply_language=board.reply_language,
-                ),
-                AiMessage(
-                    role="system",
-                    content=(
-                        f"{self.profile.system_prompt}\n"
-                        f"当前由 ResponseAgent 以 support mode 提出回复方案。\n"
-                        f"私有记忆：\n{_format_private_memory(self.private_memory())}\n"
-                        f"记忆摘要：\n{memory_brief}"
-                    ),
-                ),
-                *model_history,
-            ]
-            mode = "support"
+        # 参考资料：跳过内部文档，按 token 预算截断。固定规则在前、本轮内容在后，
+        # 本地推理服务可以复用前缀缓存。内部编排信息（Agent 角色说明、私有记忆里的
+        # intent/risk 记录）不再发给模型：既省 token，也避免模型复述后台标签。
+        from app.services.knowledge import format_reference_passages
+
+        mode = "normal_chat" if intent == IntentType.CHAT and risk == RiskLevel.LOW else "support"
+        messages = [
+            *PromptTemplates.reply_messages(
+                intent if mode == "normal_chat" or intent != IntentType.CHAT else IntentType.CONSULT,
+                risk,
+                format_reference_passages(knowledge) if mode == "support" else "",
+                self.services.display_name,
+                skill_context if mode == "support" else "",
+                reply_language=board.reply_language,
+                memory_brief=memory_brief,
+            ),
+            *model_history,
+        ]
         # 高风险轮次在循环内先生成完整草稿，交给 SafetyAgent 审核真实文本；
         # 修订任务会带上退回原因，让模型据此重写。其他轮次仍由 ChatService 流式生成。
         draft = None
@@ -709,13 +684,6 @@ def _context_history(board: CollaborationBlackboard) -> list[AiMessage]:
     if not context:
         return [AiMessage(role="user", content=board.model_input or board.user_input)]
     return context.payload.get("modelHistory") or [AiMessage(role="user", content=board.model_input or board.user_input)]
-
-
-def _format_private_memory(items: list[AiMessage]) -> str:
-    """将最近五条 Agent 私有记忆格式化为可注入 prompt 的文本。"""
-    if not items:
-        return "无"
-    return "\n".join(f"- {item.content}" for item in items[-5:])
 
 
 def _revision_note(reason: str, language: str) -> str:
