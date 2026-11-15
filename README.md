@@ -159,10 +159,13 @@ DeepSeek 同样复用 `openai` Provider：
 AI_PROVIDER=openai
 OPENAI_BASE_URL=https://api.deepseek.com
 OPENAI_API_KEY=your_deepseek_api_key
-OPENAI_MODEL=deepseek-chat
+OPENAI_MODEL=deepseek-flash
+OPENAI_DISABLE_THINKING=true
 KNOWLEDGE_VECTOR_ENABLED=false
 KNOWLEDGE_VECTOR_REQUIRED=false
 ```
+
+`deepseek-flash` 和 `deepseek-v4-pro` 都是推理模型，默认先思考再回答，思考的 token 也算在 `AI_MAX_TOKENS` 里，会把回复截断甚至清空，所以对话时要用 `OPENAI_DISABLE_THINKING=true` 关掉思考。线上部署（`render.yaml`）用的就是这套配置。
 
 DeepSeek 没有 Embedding 接口，所以这里关闭向量检索，系统会自动退回本地 BM25 检索。如果想保留向量检索，可以把 Embedding 单独指向另一个 OpenAI 兼容服务：
 
