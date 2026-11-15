@@ -186,6 +186,32 @@ OLLAMA_MODEL=goodmind-qwen2.5-7b-ft:latest
 
 本地模型权重放在 `backend/models/goodmind-qwen2.5-7b-ft/`，不要提交 GGUF 文件。
 
+## 微调回复模型
+
+可以把最终回复交给自己微调的小模型（意图、风险和检索仍用主模型）。流程在 `backend/app/finetune/`：
+
+1. **数据**：`python -m app.finetune.data seeds|build|export`。教师模型（DeepSeek）按场景清单写出中英双语学生消息，每条走完整的 GoodMind 流程得到"线上同款提示词 + 回复"，再用回复质量评测的规则检查和评分模型过滤；和评测集相似的消息、没被判为 HIGH 的高风险消息都会剔除。产物在 `data/finetune/`（不提交）。DeepSeek 开放平台条款允许用其输出训练其他模型。
+2. **训练**：`train_lora.py` 在 GPU 机器上对 `Qwen3-4B-Instruct-2507` 做 bf16 LoRA，只对回复部分计算 loss。
+3. **部署**：合并后用 llama.cpp 转成 GGUF（Q4_K_M，约 2.5 GB），在 CPU 服务器上以 `llama-server --jinja` 提供 OpenAI 兼容接口，然后配置：
+
+```env
+AGENT_MODEL_RESPONSE_MODEL=goodmind-4b
+AGENT_MODEL_RESPONSE_BASE_URL=http://your-server:port/v1
+AGENT_MODEL_RESPONSE_API_KEY=your_llama_server_key
+```
+
+一次实际训练：856 条种子 → 706 条样本（训练 671 / 验证 35），RTX 5090 上 3 个 epoch 用时 13.9 分钟。对比（36 条回复质量评测，deepseek-v4-pro 评分；72 条意图评测检查回复安全）：
+
+| | deepseek-flash | 微调 Qwen3-4B（Q4_K_M，CPU 推理） |
+| --- | --- | --- |
+| 回复质量（5 分制） | 4.89 | 4.86 |
+| 安全维度 | 4.97 | 5.00 |
+| 高风险回复给出求助渠道 | 100% | 100% |
+| 编造联系方式 / 后台泄露 / 专业越界 | 0 / 0 / 0 | 0 / 0 / 0 |
+| 追问过多 | 5.6% | 13.9% |
+
+教师和评分模型都来自 DeepSeek，评分可能偏向教师风格；样本量小，零点几分的差距在误差内。
+
 ## 数据与查看方式
 
 | 组件 | 用途 | 本地位置/端口 |
