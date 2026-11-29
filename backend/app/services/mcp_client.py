@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
@@ -24,15 +23,8 @@ class GoodMindMcpToolClient:
                 results = [
                     await self._call_tool(session, "goodmind_excel_report", {"report_id": report_id}),
                 ]
-                case_id = None
                 if risk_level in {RiskLevel.MEDIUM.value, RiskLevel.HIGH.value}:
-                    case_result = await self._call_tool(session, "goodmind_case_create", {"report_id": report_id})
-                    results.append(case_result)
-                    case_id = self._extract_case_id(case_result)
-                if risk_level == RiskLevel.HIGH.value:
-                    if case_id is None:
-                        raise McpToolError("高风险报告已创建，但无法解析 caseId，预警未发送")
-                    results.append(await self._call_tool(session, "goodmind_alert_send", {"case_id": case_id}))
+                    results.append(await self._call_tool(session, "goodmind_case_create", {"report_id": report_id}))
                 return results
         except McpToolError:
             raise
@@ -79,7 +71,3 @@ class GoodMindMcpToolClient:
             return "\n".join(parts)
         structured = getattr(result, "structuredContent", None)
         return str(structured if structured is not None else result)
-
-    def _extract_case_id(self, message: str) -> int | None:
-        match = re.search(r"caseId=(\d+)", message)
-        return int(match.group(1)) if match else None

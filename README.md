@@ -19,7 +19,7 @@ accounts, and a staff account is refused at the student door.
 
 <p>
   <img src="docs/images/chat-en.jpg" width="49%" alt="A student conversation: practical steps for exam stress and insomnia; when the student says some days they don't want to live anymore, the reply turns to crisis lines and asks who they can reach right now" />
-  <img src="docs/images/workspace-en.jpg" width="49%" alt="The care-team workspace: today's reports, high-risk count, open cases, ledger writes and alerts; the week's reports; the risk, emotion and intent mix; and the cases that need attention" />
+  <img src="docs/images/workspace-en.jpg" width="49%" alt="The care-team workspace: today's reports, high-risk count, open cases and ledger writes; the week's reports; the risk, emotion and intent mix; and the cases that need attention" />
 </p>
 <sub>Local demo on the built-in mock model. The student and the conversation are made up.</sub>
 
@@ -34,10 +34,10 @@ accounts, and a staff account is refused at the student door.
 - **Safety reviews the reply, not just the message.** The Safety agent assesses risk on
   its own (it can raise a turn to HIGH over the others' reading), and a reply is accepted
   only when Safety has approved that exact draft.
-- **Actions are gated by risk and audited.** Writing the risk ledger, opening a case and
-  alerting a counsellor are queued tool jobs. Each one is authorised against the report's
-  risk level (an urgent alert only for HIGH) and every decision, allowed or blocked, is
-  recorded.
+- **Actions are gated by risk and audited.** Writing the risk ledger and opening a case are
+  queued tool jobs. Each one is authorised against the report's risk level (a case only for
+  MEDIUM and HIGH) and every decision, allowed or blocked, is recorded. Cases stay inside
+  the workspace: nothing is sent out, and staff log each follow-up on the case itself.
 - **Grounded, bilingual replies.** The knowledge base has 11 documents in each language
   (campus support, sleep, exam stress, referrals, the risk policy and more); retrieval
   prefers documents in the student's language, and the reply follows the language the
@@ -64,7 +64,7 @@ flowchart LR
     BB <--> RS["Response<br/>drafts the reply with skills"]
     CO --> OK{"Accepted?<br/>a draft + Safety's approval of it<br/>+ confidence ≥ 0.6"}
     OK -->|yes| OUT["Reply streamed to the student (SSE)"]
-    OK --> REP["Risk report"] --> TJ["Tool jobs, authorised by risk level and audited<br/>ledger · case · counsellor alert"]
+    OK --> REP["Risk report"] --> TJ["Tool jobs, authorised by risk level and audited<br/>ledger · case for staff follow-up"]
 ```
 
 The coordinator works within three budgets so that no turn can loop forever or be held by
@@ -268,7 +268,7 @@ scripts/                 development, model and release scripts
 
 ## Responsible use
 
-- Never commit `.env`, API keys, SMTP passwords, private keys, model weights, databases or
+- Never commit `.env`, API keys, private keys, model weights, databases or
   real conversations.
 - In production, change every default account and database password, and keep secrets in a
   secret manager.

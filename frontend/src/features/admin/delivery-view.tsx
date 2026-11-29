@@ -3,7 +3,7 @@ import { useI18n } from "@/lib/i18n";
 import { toneColor, useLabels } from "./labels";
 import styles from "./admin.module.css";
 
-function Log({ title, note, records, kind }: { title: string; note: string; records: ToolRecord[]; kind: "excel" | "alert" }) {
+function Log({ title, note, records }: { title: string; note: string; records: ToolRecord[] }) {
   const t = useI18n();
   const L = useLabels();
   const d = t.admin.delivery;
@@ -20,15 +20,12 @@ function Log({ title, note, records, kind }: { title: string; note: string; reco
           {records.map((item) => {
             const status = L.toolStatus(item.status);
             return (
-              <li key={`${kind}-${item.id}`}>
+              <li key={item.id}>
                 <span className="mono">{L.shortTime(item.createdAt)}</span>
                 <i style={{ background: toneColor[status.tone] }} title={status.label} />
                 <div>
-                  <p>
-                    <span className="mono">{d.report(item.reportId)}</span>
-                    {kind === "alert" ? <span> → {item.channel || d.notification} · {item.recipient || d.noRecipient}</span> : null}
-                  </p>
-                  <small>{item.message || status.label}{kind === "excel" && item.filePath ? ` · ${item.filePath}` : ""}</small>
+                  <p><span className="mono">{d.report(item.reportId)}</span></p>
+                  <small>{item.message || status.label}{item.filePath ? ` · ${item.filePath}` : ""}</small>
                 </div>
               </li>
             );
@@ -39,12 +36,11 @@ function Log({ title, note, records, kind }: { title: string; note: string; reco
   );
 }
 
-export function DeliveryView({ excel, alerts }: { excel: ToolRecord[]; alerts: ToolRecord[] }) {
+export function DeliveryView({ excel }: { excel: ToolRecord[] }) {
   const d = useI18n().admin.delivery;
   return (
     <div className={styles.logs}>
-      <Log title={d.alertsTitle} note={d.alertsNote} records={alerts} kind="alert" />
-      <Log title={d.ledgerTitle} note={d.ledgerNote} records={excel} kind="excel" />
+      <Log title={d.ledgerTitle} note={d.ledgerNote} records={excel} />
     </div>
   );
 }

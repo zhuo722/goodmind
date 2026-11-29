@@ -10,13 +10,14 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import current_user, require_admin, session_token_from
 from app.models.entities import UserAccount
-from app.schemas.dtos import KnowledgeIngestRequest, KnowledgeIngestResponse, ChatRequest, LoginRequest, authority
+from app.schemas.dtos import CaseFollowUpRequest, KnowledgeIngestRequest, KnowledgeIngestResponse, ChatRequest, LoginRequest, authority
 from app.services.auth import AuthService, GuestAccessDisabled, InvalidCredentials, TooManyAttempts, WrongAudience, is_guest
 from app.services.chat import ChatService
 from app.services.rate_limit import get_chat_limiter
 from app.services.knowledge import KnowledgeService
 from app.services.report import ReportService
 from app.services.skills import GoodMindSkillLibrary
+from app.services.tools import ToolOrchestrationService
 
 router = APIRouter()
 
@@ -186,11 +187,6 @@ def admin_excel(_: Annotated[UserAccount, Depends(require_admin)], db: Annotated
     return ReportService(db).excel_records()
 
 
-@router.get("/api/admin/alerts")
-def admin_alerts(_: Annotated[UserAccount, Depends(require_admin)], db: Annotated[Session, Depends(get_db)]):
-    return ReportService(db).alert_records()
-
-
 @router.get("/api/admin/cases")
 def admin_cases(_: Annotated[UserAccount, Depends(require_admin)], db: Annotated[Session, Depends(get_db)]):
     return ReportService(db).risk_cases()
@@ -199,6 +195,23 @@ def admin_cases(_: Annotated[UserAccount, Depends(require_admin)], db: Annotated
 @router.get("/api/admin/cases/{case_id}/notes")
 def admin_case_notes(case_id: int, _: Annotated[UserAccount, Depends(require_admin)], db: Annotated[Session, Depends(get_db)]):
     return ReportService(db).case_notes(case_id)
+
+
+@router.post("/api/admin/cases/{case_id}/follow-ups")
+def admin_case_follow_up(
+    case_id: int,
+    body: CaseFollowUpRequest,
+    staff: Annotated[UserAccount, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """记录一次跟进；跟进人取当前登录的工作人员，不由前端传入。"""
+    try:
+        case = ToolOrchestrationService(db, get_settings()).follow_up(case_id, staff.display_name or staff.username, body.note)
+    except LookupError as exc:
+        raise HTTPException(404, "Case not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "Follow-up note cannot be empty") from exc
+    return ReportService.risk_case_response(case)
 
 
 @router.get("/api/admin/tool-jobs")

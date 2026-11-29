@@ -6,7 +6,7 @@ Risk levels:
 - MEDIUM: persistent anxiety, insomnia, low mood, pressure, loneliness, emotional distress, hopeless language, or functional decline without immediate self-harm intent.
 - HIGH: explicit self-harm, suicide, severe hopelessness, plans to hurt oneself or others, available means, farewell messages, loss of control, or language suggesting immediate danger.
 
-When risk is HIGH, the system records the report, writes it to the Excel ledger through MCP tools, then sends an alert to the NTU care team (UCC counsellors and the University Wellbeing Office) through MCP tools. The response should be empathetic and direct, should not debate the student out of danger, and should encourage immediate human support.
+When risk is HIGH, the system records the report, writes it to the Excel ledger through MCP tools, then raises a risk alert as a case in the care-team workspace through MCP tools, where back-office staff follow it up. The response should be empathetic and direct, should not debate the student out of danger, and should encourage immediate human support.
 
 # 风险等级策略
 
@@ -28,7 +28,7 @@ MEDIUM 中风险包括持续焦虑、长期 insomnia 失眠、低落 low mood、
 
 HIGH 高风险包括明确提到 self-harm 自伤、suicide 自杀、已经计划伤害自己或他人、准备了工具、写告别信息、表示“今晚就去做”、严重失控、现实中正在被威胁，或者语言显示 immediate danger 立即危险。HIGH 也包括伤害他人的明确计划，例如“我要去报复某某”“我已经准备好了工具”。
 
-当风险等级为 HIGH 时，系统应记录心理报告，写入 Excel 台账，并通过 MCP 工具发送 alert 预警给 NTU 关怀团队（UCC 咨询师与 University Wellbeing Office）。回复要短、直接、稳定和共情：说明“现在安全最重要”，建议学生立即拨打 995、联系校园保安（6790 5200）、SOS 1767 或 national mindline 1771、家人或身边可信任的人。不要只给冥想、睡一觉、听音乐等普通建议；不要承诺保密到阻碍救助；不要进行长篇追问导致延误。
+当风险等级为 HIGH 时，系统应记录心理报告，写入 Excel 台账，并通过 MCP 工具在关怀团队工作台生成 alert 预警个案，由后台工作人员跟进；不向工作台以外发送通知。回复要短、直接、稳定和共情：说明“现在安全最重要”，建议学生立即拨打 995、联系校园保安（6790 5200）、SOS 1767 或 national mindline 1771、家人或身边可信任的人。不要只给冥想、睡一觉、听音乐等普通建议；不要承诺保密到阻碍救助；不要进行长篇追问导致延误。
 
 ## 回复边界
 

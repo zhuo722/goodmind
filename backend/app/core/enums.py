@@ -34,8 +34,6 @@ class ToolStatus(str, Enum):
 class ToolJobKind(str, Enum):
     EXCEL_REPORT = "EXCEL_REPORT"
     CASE_CREATE = "CASE_CREATE"
-    ALERT_SEND = "ALERT_SEND"
-    RISK_ALERT = "RISK_ALERT"
 
 
 class ToolJobStatus(str, Enum):
@@ -47,5 +45,4 @@ class ToolJobStatus(str, Enum):
 
 class RiskCaseStatus(str, Enum):
     OPEN = "OPEN"
-    ALERT_SENT = "ALERT_SENT"
     ACKNOWLEDGED = "ACKNOWLEDGED"

@@ -24,7 +24,7 @@ const tones = {
   risk: { HIGH: "ember", MEDIUM: "ochre", LOW: "moss" },
   emotion: { NORMAL: "moss", ANXIETY: "ochre", DEPRESSED: "plum", HIGH_RISK: "ember" },
   intent: { CHAT: "sky", CONSULT: "plum", RISK: "ember" },
-  caseStatus: { OPEN: "ember", ALERT_SENT: "ochre", ACKNOWLEDGED: "moss" },
+  caseStatus: { OPEN: "ember", ACKNOWLEDGED: "moss" },
   toolStatus: { SUCCESS: "moss", FAILED: "ember", PENDING: "ochre", RUNNING: "sky" },
 } satisfies Record<string, Record<string, Tone>>;
 

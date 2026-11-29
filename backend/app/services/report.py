@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.models.entities import AlertRecord, AgentRunTrace, CaseNote, ChatMessage, ChatSession, DeadLetterRecord, ExcelRecord, PsychologicalReport, RiskCase, ToolAuditRecord, ToolJob, UserAccount
+from app.models.entities import AgentRunTrace, CaseNote, ChatMessage, ChatSession, DeadLetterRecord, ExcelRecord, PsychologicalReport, RiskCase, ToolAuditRecord, ToolJob, UserAccount
 from app.schemas.dtos import AgentRunTraceResponse, CaseNoteResponse, ConversationMessageResponse, ConversationResponse, DeadLetterResponse, ReportResponse, RiskCaseResponse, ToolAuditResponse, ToolJobResponse, ToolRecordResponse
 
 
@@ -23,39 +23,24 @@ class ReportService:
             for row in rows
         ]
 
-    def alert_records(self) -> list[ToolRecordResponse]:
-        rows = self.db.query(AlertRecord).order_by(AlertRecord.created_at.desc()).limit(100).all()
-        return [
-            ToolRecordResponse(
-                id=row.id,
-                reportId=row.report_id,
-                status=row.status,
-                message=row.message,
-                createdAt=row.created_at,
-                channel=row.channel,
-                recipient=row.recipient,
-            )
-            for row in rows
-        ]
-
     def risk_cases(self) -> list[RiskCaseResponse]:
         rows = self.db.query(RiskCase).order_by(RiskCase.updated_at.desc()).limit(100).all()
-        return [
-            RiskCaseResponse(
-                id=row.id,
-                reportId=row.report_id,
-                riskLevel=row.risk_level,
-                status=row.status,
-                owner=row.owner,
-                summary=row.summary,
-                handoffSummary=row.handoff_summary,
-                acknowledgedBy=row.acknowledged_by,
-                acknowledgedAt=row.acknowledged_at,
-                createdAt=row.created_at,
-                updatedAt=row.updated_at,
-            )
-            for row in rows
-        ]
+        return [self.risk_case_response(row) for row in rows]
+
+    @staticmethod
+    def risk_case_response(row: RiskCase) -> RiskCaseResponse:
+        return RiskCaseResponse(
+            id=row.id,
+            reportId=row.report_id,
+            riskLevel=row.risk_level,
+            status=row.status,
+            summary=row.summary,
+            handoffSummary=row.handoff_summary,
+            followedUpBy=row.acknowledged_by,
+            followedUpAt=row.acknowledged_at,
+            createdAt=row.created_at,
+            updatedAt=row.updated_at,
+        )
 
     def case_notes(self, case_id: int) -> list[CaseNoteResponse]:
         rows = self.db.query(CaseNote).filter(CaseNote.case_id == case_id).order_by(CaseNote.created_at.asc()).all()

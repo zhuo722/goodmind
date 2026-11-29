@@ -1,7 +1,9 @@
 "use client";
 
 import { ArrowRightOutlined } from "@ant-design/icons";
-import { Drawer } from "antd";
+import { Button, Drawer, Input } from "antd";
+import { useState, type FormEvent } from "react";
+import { apiJson } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { useApiResource } from "@/lib/use-api-resource";
 import type { CaseNote, Conversation, Report, RiskCase } from "@/types/api";
@@ -68,16 +70,68 @@ function ReportDetail({ report }: { report: Report }) {
   );
 }
 
-function CaseDetail({ item, report, onOpenReport }: { item: RiskCase; report?: Report; onOpenReport: (report: Report) => void }) {
-  const t = useI18n();
-  const d = t.admin.drawer;
+function FollowUpForm({ item, onSaved }: { item: RiskCase; onSaved: (item: RiskCase) => void }) {
+  const d = useI18n().admin.drawer;
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!note.trim() || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await apiJson<RiskCase>(`/api/admin/cases/${item.id}/follow-ups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: note.trim() }),
+      });
+      setNote("");
+      onSaved(updated);
+    } catch (reason: unknown) {
+      setError(d.followUpFailed(reason instanceof Error ? reason.message : String(reason)));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className={styles.followUp} onSubmit={submit}>
+      <label htmlFor={`follow-up-${item.id}`}>{d.followUpLabel}</label>
+      <Input.TextArea
+        id={`follow-up-${item.id}`}
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder={d.followUpPlaceholder}
+        autoSize={{ minRows: 2, maxRows: 6 }}
+        maxLength={2000}
+      />
+      {error ? <p className={styles.errorLine}>{error}</p> : null}
+      <div className={styles.followUpFoot}>
+        <small>{item.followedUpBy ? "" : d.followUpFirstHint}</small>
+        <Button type="primary" htmlType="submit" loading={saving} disabled={!note.trim()}>
+          {d.followUpSubmit}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CaseDetail({ item, report, onOpenReport, onCaseUpdated }: {
+  item: RiskCase;
+  report?: Report;
+  onOpenReport: (report: Report) => void;
+  onCaseUpdated: (item: RiskCase) => void;
+}) {
+  const d = useI18n().admin.drawer;
   const L = useLabels();
-  const { data: notes, error, loading } = useApiResource<CaseNote[]>(`/api/admin/cases/${item.id}/notes`);
+  // updatedAt changes with every follow-up, so the log refetches after a save.
+  const { data: notes, error, loading } = useApiResource<CaseNote[]>(`/api/admin/cases/${item.id}/notes?at=${encodeURIComponent(item.updatedAt)}`);
   const facts = [
     { label: d.status, value: <Pip def={L.caseStatus(item.status)} /> },
     { label: d.risk, value: <Pip def={L.risk(item.riskLevel)} /> },
-    { label: d.owner, value: item.owner || t.admin.cases.unassigned },
-    { label: d.acknowledged, value: item.acknowledgedBy ? `${item.acknowledgedBy} · ${L.shortTime(item.acknowledgedAt)}` : d.notYet },
+    { label: d.followedUpBy, value: item.followedUpBy ? `${item.followedUpBy} · ${L.shortTime(item.followedUpAt)}` : d.notYet },
   ];
   return (
     <>
@@ -115,6 +169,7 @@ function CaseDetail({ item, report, onOpenReport }: { item: RiskCase; report?: R
             ))}
           </ol>
         ) : null}
+        <FollowUpForm item={item} onSaved={onCaseUpdated} />
       </section>
       {report ? (
         <button type="button" className={styles.drawerLink} onClick={() => onOpenReport(report)}>
@@ -130,9 +185,10 @@ interface DetailDrawerProps {
   reports: Report[];
   onClose: () => void;
   onOpenReport: (report: Report) => void;
+  onCaseUpdated: (item: RiskCase) => void;
 }
 
-export function DetailDrawer({ detail, reports, onClose, onOpenReport }: DetailDrawerProps) {
+export function DetailDrawer({ detail, reports, onClose, onOpenReport, onCaseUpdated }: DetailDrawerProps) {
   const t = useI18n();
   return (
     <Drawer open={detail !== null} onClose={onClose} size={620} destroyOnHidden title={null} closable={{ "aria-label": t.common.close }}>
@@ -144,6 +200,7 @@ export function DetailDrawer({ detail, reports, onClose, onOpenReport }: DetailD
             item={detail.item}
             report={reports.find((report) => report.id === detail.item.reportId)}
             onOpenReport={onOpenReport}
+            onCaseUpdated={onCaseUpdated}
           />
         ) : null}
       </div>

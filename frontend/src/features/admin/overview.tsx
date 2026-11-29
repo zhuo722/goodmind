@@ -29,7 +29,6 @@ export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
   const highCount = data.reports.filter((item) => item.riskLevel === "HIGH").length;
   const openCount = data.cases.filter((item) => item.status === "OPEN").length;
   const excelOk = data.excel.filter((item) => item.status === "SUCCESS").length;
-  const alertOk = data.alerts.filter((item) => item.status === "SUCCESS").length;
   const todayKey = localDateKey(new Date());
   const todayCount = data.reports.filter((item) => localDateKey(item.createdAt) === todayKey).length;
 
@@ -47,7 +46,6 @@ export function Overview({ data, onOpenReport, onNavigate }: OverviewProps) {
     { key: "high", label: m.high, value: highCount, meta: m.highMeta(percentage(highCount, data.reports.length)), alert: highCount > 0 },
     { key: "open", label: m.open, value: openCount, meta: m.openMeta(data.cases.length), alert: openCount > 0 },
     { key: "ledger", label: m.ledger, value: data.excel.length, meta: m.ledgerMeta(excelOk) },
-    { key: "alerts", label: m.alerts, value: data.alerts.length, meta: m.alertsMeta(alertOk) },
   ];
 
   return (

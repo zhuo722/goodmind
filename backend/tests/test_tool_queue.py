@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import Settings
 from app.core.database import Base
 from app.core.enums import RiskLevel, ToolJobKind, ToolJobStatus
-from app.models.entities import AlertRecord, DeadLetterRecord, PsychologicalReport, ToolAuditRecord, ToolJob, UserAccount
+from app.models.entities import DeadLetterRecord, PsychologicalReport, RiskCase, ToolAuditRecord, ToolJob, UserAccount
 from app.services.tool_queue import ToolQueueWorker
 
 
@@ -19,7 +19,7 @@ class ToolGovernanceWiringTests(unittest.TestCase):
         self.Session = sessionmaker(bind=engine, autoflush=False)
         self.patch = patch("app.services.tool_queue.SessionLocal", self.Session)
         self.patch.start()
-        self.worker = ToolQueueWorker(Settings(alert_email_delivery_mode="log", tool_queue_max_attempts=3))
+        self.worker = ToolQueueWorker(Settings(tool_queue_max_attempts=3))
         with self.Session() as db:
             user = UserAccount(username="s", display_name="S", password_hash="x")
             db.add(user)
@@ -28,8 +28,7 @@ class ToolGovernanceWiringTests(unittest.TestCase):
 
     def tearDown(self):
         self.patch.stop()
-        self.worker.excel_executor.shutdown(wait=False)
-        self.worker.email_executor.shutdown(wait=False)
+        self.worker.executor.shutdown(wait=False)
 
     def job_for(self, risk: RiskLevel | None, kind: ToolJobKind) -> int:
         with self.Session() as db:
@@ -57,8 +56,8 @@ class ToolGovernanceWiringTests(unittest.TestCase):
             self.assertTrue(audit.allowed)
             self.assertEqual(audit.status, "SUCCEEDED")
 
-    def test_alert_for_low_risk_is_blocked_without_running_or_retrying(self):
-        job_id = self.job_for(RiskLevel.LOW, ToolJobKind.ALERT_SEND)
+    def test_case_for_low_risk_is_blocked_without_running_or_retrying(self):
+        job_id = self.job_for(RiskLevel.LOW, ToolJobKind.CASE_CREATE)
         self.worker._run_job(job_id)
 
         with self.Session() as db:
@@ -67,7 +66,7 @@ class ToolGovernanceWiringTests(unittest.TestCase):
             self.assertFalse(audit.allowed)
             self.assertEqual(audit.status, "BLOCKED")
             self.assertEqual(db.query(DeadLetterRecord).filter_by(job_id=job_id).count(), 1)
-            self.assertEqual(db.query(AlertRecord).count(), 0)  # nothing was sent
+            self.assertEqual(db.query(RiskCase).count(), 0)  # the tool never ran
 
     def test_missing_report_is_blocked(self):
         job_id = self.job_for(None, ToolJobKind.EXCEL_REPORT)

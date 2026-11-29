@@ -361,7 +361,7 @@
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   margin: 0;
   border-top: 1px solid var(--line-strong);
   border-bottom: 1px solid var(--line);
@@ -1093,7 +1093,8 @@
 
 .logs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 880px;
   gap: 16px;
   align-items: start;
 }
@@ -1347,6 +1348,31 @@
   list-style: none;
 }
 
+.followUp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.followUp label {
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.followUpFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.followUpFoot small {
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+
 .notes li {
   padding: 6px 0 12px;
 }
@@ -1399,14 +1425,14 @@
   }
 
   .metrics {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .metrics > div:nth-child(4) {
+  .metrics > div:nth-child(odd) {
     border-left: 0;
   }
 
-  .metrics > div:nth-child(n + 4) {
+  .metrics > div:nth-child(n + 3) {
     border-top: 1px solid var(--line);
   }
 
@@ -1569,4 +1595,10 @@
   .figures > div:nth-child(n + 3) {
     border-top: 1px solid var(--line);
   }
+}
+
+/* An odd number of facts: the last one spans the full row. */
+.facts > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  padding-right: 0;
 }

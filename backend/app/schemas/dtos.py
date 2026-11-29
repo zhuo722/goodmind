@@ -72,9 +72,11 @@ class ToolRecordResponse(BaseModel):
     status: str
     message: str
     createdAt: datetime
-    channel: Optional[str] = None
-    recipient: Optional[str] = None
     filePath: Optional[str] = None
+
+
+class CaseFollowUpRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
 
 
 class RiskCaseResponse(BaseModel):
@@ -82,11 +84,11 @@ class RiskCaseResponse(BaseModel):
     reportId: int
     riskLevel: str
     status: str
-    owner: str
     summary: str
     handoffSummary: str
-    acknowledgedBy: Optional[str] = None
-    acknowledgedAt: Optional[datetime] = None
+    # 第一位跟进的工作人员和时间；未跟进前为空。
+    followedUpBy: Optional[str] = None
+    followedUpAt: Optional[datetime] = None
     createdAt: datetime
     updatedAt: datetime
 

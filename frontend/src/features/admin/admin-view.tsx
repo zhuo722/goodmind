@@ -153,7 +153,7 @@ export function AdminView() {
             ) : null}
             {view === "cases" ? <CasesView cases={admin.data.cases} onOpen={openCase} /> : null}
             {view === "traces" ? <TracesView traces={admin.traces} error={admin.tracesError} /> : null}
-            {view === "delivery" ? <DeliveryView excel={admin.data.excel} alerts={admin.data.alerts} /> : null}
+            {view === "delivery" ? <DeliveryView excel={admin.data.excel} /> : null}
             {view === "knowledge" ? (
               <KnowledgePanel status={admin.knowledge} statusError={admin.knowledgeError} onRefresh={admin.refreshKnowledge} />
             ) : null}
@@ -161,7 +161,16 @@ export function AdminView() {
         )}
       </main>
 
-      <DetailDrawer detail={detail} reports={admin.data.reports} onClose={() => setDetail(null)} onOpenReport={openReport} />
+      <DetailDrawer
+        detail={detail}
+        reports={admin.data.reports}
+        onClose={() => setDetail(null)}
+        onOpenReport={openReport}
+        onCaseUpdated={(item) => {
+          admin.updateCase(item);
+          setDetail({ kind: "case", item });
+        }}
+      />
     </div>
   );
 }

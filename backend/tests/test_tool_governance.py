@@ -10,13 +10,17 @@ def report(risk: RiskLevel):
 
 
 class ToolGovernanceTests(unittest.TestCase):
-    def test_high_risk_alert_is_allowed_only_for_high_risk(self):
-        allowed, _, _ = ToolPolicyRegistry.authorize(ToolJobKind.ALERT_SEND.value, report(RiskLevel.HIGH))
-        blocked, reason, _ = ToolPolicyRegistry.authorize(ToolJobKind.ALERT_SEND.value, report(RiskLevel.LOW))
+    def test_excel_ledger_is_allowed_for_every_risk_level(self):
+        for risk in RiskLevel:
+            allowed, _, _ = ToolPolicyRegistry.authorize(ToolJobKind.EXCEL_REPORT.value, report(risk))
+            self.assertTrue(allowed, risk)
 
-        self.assertTrue(allowed)
-        self.assertFalse(blocked)
-        self.assertIn("不允许", reason)
+    def test_removed_alert_tool_is_now_unknown_and_blocked(self):
+        allowed, reason, policy = ToolPolicyRegistry.authorize("ALERT_SEND", report(RiskLevel.HIGH))
+
+        self.assertFalse(allowed)
+        self.assertIsNone(policy)
+        self.assertIn("未知工具", reason)
 
     def test_medium_case_create_is_allowed_but_low_is_blocked(self):
         allowed, _, _ = ToolPolicyRegistry.authorize(ToolJobKind.CASE_CREATE.value, report(RiskLevel.MEDIUM))

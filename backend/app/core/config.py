@@ -72,25 +72,12 @@ class Settings(BaseSettings):
     memory_compaction_enabled: bool = True
     memory_compaction_recent_messages: int = 8
     memory_summary_max_chars: int = 500
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_use_tls: bool = True
-    smtp_use_ssl: bool = False
-    smtp_timeout_seconds: float = 10.0
-    alert_email_delivery_mode: str = "log"
-    alert_email_from: str = ""
-    alert_email_to: str = ""
-    alert_email_subject_prefix: str = "[GoodMind 高风险预警]"
     tool_queue_enabled: bool = True
     tool_queue_poll_interval_seconds: float = 1.0
     tool_queue_batch_size: int = 10
     tool_queue_max_attempts: int = 3
     tool_queue_retry_delay_seconds: float = 15.0
     tool_queue_excel_workers: int = 1
-    tool_queue_email_workers: int = 2
-    alert_email_rate_limit_per_minute: int = 30
     # 会话与登录安全
     auth_cookie_name: str = "goodmind_session"
     auth_cookie_secure: bool = False  # 生产环境走 HTTPS 时设为 true

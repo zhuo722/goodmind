@@ -24,23 +24,13 @@ class ToolPolicyRegistry:
     POLICIES: dict[str, ToolPolicy] = {
         ToolJobKind.EXCEL_REPORT.value: ToolPolicy(
             name=ToolJobKind.EXCEL_REPORT.value,
-            description="Write a psychological report row into the counselor-facing Excel ledger.",
+            description="Write a psychological report row into the staff-facing Excel ledger.",
             allowed_risks=(RiskLevel.LOW.value, RiskLevel.MEDIUM.value, RiskLevel.HIGH.value),
         ),
         ToolJobKind.CASE_CREATE.value: ToolPolicy(
             name=ToolJobKind.CASE_CREATE.value,
-            description="Create or reuse a counselor-facing risk case for medium/high risk reports.",
+            description="Create or reuse a staff-facing risk case for medium/high risk reports.",
             allowed_risks=(RiskLevel.MEDIUM.value, RiskLevel.HIGH.value),
-        ),
-        ToolJobKind.ALERT_SEND.value: ToolPolicy(
-            name=ToolJobKind.ALERT_SEND.value,
-            description="Send or log an urgent counselor alert for high risk reports.",
-            allowed_risks=(RiskLevel.HIGH.value,),
-        ),
-        ToolJobKind.RISK_ALERT.value: ToolPolicy(
-            name=ToolJobKind.RISK_ALERT.value,
-            description="Legacy high-risk alert action; retained for compatibility.",
-            allowed_risks=(RiskLevel.HIGH.value,),
         ),
     }
 

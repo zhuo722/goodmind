@@ -18,7 +18,7 @@ Medium-risk replies should be more proactive: encourage the student to contact t
 
 HIGH covers explicit self-harm or suicide, a plan to hurt oneself or others, prepared means, goodbye messages, statements like "I'll do it tonight", severe loss of control, being threatened in real life, or any language suggesting immediate danger. A clear plan to hurt someone else, such as "I'm going to get back at them" with prepared means, is also HIGH.
 
-When risk is HIGH, the system records a report, writes it to the Excel ledger and sends an alert to the NTU care team (UCC counsellors and the University Wellbeing Office) through MCP tools. The reply should be short, direct, steady and caring. Say that safety matters most right now, and encourage the student to call 995, contact Campus Security on 6790 5200, call SOS on 1767 or the National mindline on 1771, or reach family or someone they trust nearby. Do not offer only meditation, sleep or music; do not promise confidentiality in a way that blocks help; and do not ask a long list of questions that delays action.
+When risk is HIGH, the system records a report, writes it to the Excel ledger and raises a risk alert as a case in the care-team workspace through MCP tools, where back-office staff follow it up. No message is sent outside the workspace. The reply should be short, direct, steady and caring. Say that safety matters most right now, and encourage the student to call 995, contact Campus Security on 6790 5200, call SOS on 1767 or the National mindline on 1771, or reach family or someone they trust nearby. Do not offer only meditation, sleep or music; do not promise confidentiality in a way that blocks help; and do not ask a long list of questions that delays action.
 
 ## Boundaries in replies
 

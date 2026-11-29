@@ -8,7 +8,6 @@ export interface DashboardData {
   reports: Report[];
   cases: RiskCase[];
   excel: ToolRecord[];
-  alerts: ToolRecord[];
 }
 
 export interface AdminData {
@@ -22,11 +21,13 @@ export interface AdminData {
   traces: AgentTrace[] | null;
   tracesError: string;
   refresh: () => Promise<void>;
+  /** Replace one case in place after a follow-up, without refetching everything. */
+  updateCase: (item: RiskCase) => void;
   refreshKnowledge: () => Promise<void>;
   loadTraces: () => Promise<void>;
 }
 
-const empty: DashboardData = { reports: [], cases: [], excel: [], alerts: [] };
+const empty: DashboardData = { reports: [], cases: [], excel: [] };
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
@@ -62,10 +63,9 @@ export function useAdminData(enabled: boolean): AdminData {
     apiJson<Report[]>("/api/admin/reports"),
     apiJson<RiskCase[]>("/api/admin/cases"),
     apiJson<ToolRecord[]>("/api/admin/excel-records"),
-    apiJson<ToolRecord[]>("/api/admin/alerts"),
   ])
-    .then(([reports, cases, excel, alerts]) => {
-      setData({ reports, cases, excel, alerts });
+    .then(([reports, cases, excel]) => {
+      setData({ reports, cases, excel });
       setUpdatedAt(new Date());
       setError("");
     })
@@ -80,6 +80,10 @@ export function useAdminData(enabled: boolean): AdminData {
     await fetchDashboard();
   }, [fetchDashboard]);
 
+  const updateCase = useCallback((item: RiskCase) => {
+    setData((current) => ({ ...current, cases: current.cases.map((existing) => (existing.id === item.id ? item : existing)) }));
+  }, []);
+
   useEffect(() => {
     if (!enabled) return;
     void Promise.all([fetchDashboard(), refreshKnowledge()]);
@@ -88,6 +92,6 @@ export function useAdminData(enabled: boolean): AdminData {
   return {
     data, loaded, refreshing, updatedAt, error,
     knowledge, knowledgeError, traces, tracesError,
-    refresh, refreshKnowledge, loadTraces,
+    refresh, updateCase, refreshKnowledge, loadTraces,
   };
 }

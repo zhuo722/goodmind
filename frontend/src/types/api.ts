@@ -41,11 +41,11 @@ export interface RiskCase {
   reportId: number;
   riskLevel: string;
   status: string;
-  owner: string;
   summary: string;
   handoffSummary: string;
-  acknowledgedBy?: string;
-  acknowledgedAt?: string;
+  /** First staff member who followed the case up, and when. */
+  followedUpBy?: string;
+  followedUpAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -56,8 +56,6 @@ export interface ToolRecord {
   status: string;
   message: string;
   createdAt: string;
-  channel?: string;
-  recipient?: string;
   filePath?: string;
 }
 

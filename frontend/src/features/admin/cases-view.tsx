@@ -38,7 +38,7 @@ export function CasesView({ cases, onOpen }: CasesViewProps) {
                 </span>
                 <span className={styles.caseSummary}>{item.summary}</span>
                 <span className={styles.caseFoot}>
-                  <span>{item.owner || t.admin.cases.unassigned}</span>
+                  <span>{item.followedUpBy || t.admin.cases.notFollowed}</span>
                   <span className="mono">{L.relativeTime(item.updatedAt)}</span>
                 </span>
               </button>

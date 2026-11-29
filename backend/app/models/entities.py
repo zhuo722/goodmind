@@ -128,7 +128,7 @@ class PsychologicalReport(Base):
 
 
 class RiskCase(Base):
-    """由风险报告创建的跟进个案，记录负责人、处理状态和交接摘要。"""
+    """由风险报告创建的跟进个案，记录处理状态、跟进人和交接摘要。"""
 
     __tablename__ = "risk_cases"
 
@@ -137,10 +137,11 @@ class RiskCase(Base):
     report_id: Mapped[int] = mapped_column(Integer, unique=True, index=True)
     risk_level: Mapped[str] = mapped_column(String(32), index=True)
     status: Mapped[str] = mapped_column(String(32), index=True)
-    owner: Mapped[str] = mapped_column(String(128), default="unassigned")
+    # 第一位跟进的工作人员；未跟进前为空。
+    owner: Mapped[str] = mapped_column(String(128), default="")
     summary: Mapped[str] = mapped_column(Text)
     handoff_summary: Mapped[str] = mapped_column(Text, default="")
-    # 未被工作人员确认前，确认人和确认时间均为空。
+    # 第一次跟进前，跟进人和跟进时间均为空。
     acknowledged_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
@@ -156,20 +157,6 @@ class CaseNote(Base):
     case_id: Mapped[int] = mapped_column(Integer, index=True)
     actor: Mapped[str] = mapped_column(String(128))
     note: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
-
-
-class AlertRecord(Base):
-    """风险告警发送记录，用于追踪渠道、收件人和发送结果。"""
-
-    __tablename__ = "alert_records"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    report_id: Mapped[int] = mapped_column(Integer, index=True)
-    channel: Mapped[str] = mapped_column(String(64))
-    recipient: Mapped[str] = mapped_column(String(256))
-    status: Mapped[str] = mapped_column(String(32))
-    message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 

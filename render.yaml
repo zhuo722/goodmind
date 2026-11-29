@@ -72,8 +72,6 @@ services:
         value: "1000"
       - key: TOOL_QUEUE_ENABLED
         value: "true"
-      - key: ALERT_EMAIL_DELIVERY_MODE
-        value: log
 
   - type: keyvalue
     name: goodmind-kv
