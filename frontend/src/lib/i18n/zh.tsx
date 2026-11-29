@@ -232,6 +232,8 @@ export const zh: Messages = {
       steps: (n: number) => `${n} 步`,
       meta: (events: number, tasks: number, artifacts: number) => `${events} 个事件 · ${tasks} 个任务 · ${artifacts} 个产物`,
       knowledge: "检索到的知识",
+      showMore: (chars: number) => `展开全文（${chars} 字）`,
+      showLess: "收起",
       error: (e: string) => `无法读取 Agent 轨迹：${e}`,
       loading: "正在读取 Agent 轨迹…",
       none: "还没有 Agent 运行记录。",

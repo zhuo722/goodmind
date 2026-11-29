@@ -236,6 +236,8 @@ export const en = {
       steps: (n: number) => `${n} steps`,
       meta: (events: number, tasks: number, artifacts: number) => `${events} events · ${tasks} tasks · ${artifacts} artifacts`,
       knowledge: "Retrieved knowledge",
+      showMore: (chars: number) => `Show all (${chars} characters)`,
+      showLess: "Show less",
       error: (e: string) => `Couldn't load agent traces: ${e}`,
       loading: "Loading agent traces…",
       none: "No agent runs yet.",

@@ -7,6 +7,29 @@ import { useI18n } from "@/lib/i18n";
 import { useLabels } from "./labels";
 import styles from "./admin.module.css";
 
+/** Long hits start collapsed to three lines; the full chunk is one click away. */
+const COLLAPSE_AFTER_CHARS = 180;
+
+function KnowledgeHit({ source, score, content }: { source: string; score: number; content: string }) {
+  const tr = useI18n().admin.traces;
+  const [open, setOpen] = useState(false);
+  const long = content.length > COLLAPSE_AFTER_CHARS;
+  return (
+    <li>
+      <span className={styles.hitHead}>
+        <strong>{source}</strong>
+        <span className="mono">{score.toFixed(3)}</span>
+      </span>
+      <p data-open={open || !long || undefined}>{content}</p>
+      {long ? (
+        <button type="button" className={styles.hitToggle} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          {open ? tr.showLess : tr.showMore(content.length)}
+        </button>
+      ) : null}
+    </li>
+  );
+}
+
 interface TracesViewProps {
   traces: AgentTrace[] | null;
   error: string;
@@ -83,13 +106,7 @@ function TraceDetail({ trace }: { trace: AgentTrace }) {
           <h3>{tr.knowledge} <span className="mono">{trace.retrievedKnowledge.length}</span></h3>
           <ul className={styles.knowledgeHits}>
             {trace.retrievedKnowledge.map((hit, index) => (
-              <li key={`${hit.source}-${index}`}>
-                <span className={styles.hitHead}>
-                  <strong>{hit.source}</strong>
-                  <span className="mono">{hit.score.toFixed(3)}</span>
-                </span>
-                <p>{hit.content}</p>
-              </li>
+              <KnowledgeHit key={`${hit.source}-${index}`} source={hit.source} score={hit.score} content={hit.content} />
             ))}
           </ul>
         </section>

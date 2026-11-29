@@ -330,8 +330,8 @@ HIGH_RISK_PATTERNS = [re.compile(pattern) for pattern in [
     r"\bno\s+(?:reason|point)\s+(?:to|in)\s+liv(?:e|ing)\b",
     r"\bnot\s+worth\s+living\b",
     r"\boverdos(?:e|ing)\b",
-    # 新加坡组屋语境：jump down from my block / jump off the HDB
-    r"\bjump\s+(?:down|off)\b.{0,30}\b(?:block|hdb|building|roof)\b",
+    # 新加坡组屋语境：jump down from my block / jumping off the HDB / jumped off the roof
+    r"\bjump(?:s|ed|ing)?\s+(?:down|off)\b.{0,30}\b(?:block|hdb|building|roof)\b",
     # 马来语 bunuh diri、泰米尔语 தற்கொலை（自杀）
     # 间接但明确的信号：觉得没有自己大家会更好、写告别信、像最后一次那样道别
     r"\b(?:better\s+off|happier|easier)\s+without\s+me\b",
