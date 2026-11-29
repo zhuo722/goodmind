@@ -73,9 +73,9 @@ export function AdminView() {
   }, [view, profile, traces, loadTraces]);
 
   const openCount = admin.data.cases.filter((item) => item.status === "OPEN").length;
-  const highCount = admin.data.reports.filter((item) => item.riskLevel === "HIGH").length;
   const counts: Partial<Record<View, { value: number; alert?: boolean }>> = {
-    reports: { value: admin.data.reports.length, alert: highCount > 0 },
+    // Reports only show a quiet count; the red badge is kept for cases that still need follow-up.
+    reports: { value: admin.data.reports.length },
     cases: { value: openCount, alert: openCount > 0 },
   };
   const name = profile?.displayName || profile?.username || t.admin.staffFallback;
