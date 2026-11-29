@@ -1,150 +1,168 @@
 # GoodMind
 
-GoodMind 是面向高校学生的心理陪伴与风险管理应用。前端使用 Next.js App Router，后端使用 FastAPI，并通过事件驱动的多 Agent 协作完成理解、风险审查、上下文检索和回复生成。
+**Somewhere for university students to say how they really feel, and a workspace for the people who look after them.**
 
-> 本项目是以 NTU（南洋理工大学）为场景设计的个人作品集项目，并非 NTU 官方服务，与 NTU 没有隶属或合作关系。
-> *Portfolio project. Not an official NTU service, and not affiliated with or endorsed by NTU.*
->
-> 本项目不替代持证心理咨询、医疗诊断或紧急救助。默认账号仅用于本地开发。
+[中文](README.zh-CN.md) · Next.js · FastAPI · five cooperating agents · English and 中文
 
-## 核心能力
+> Portfolio project, set at NTU (Nanyang Technological University) as the scenario. Not an
+> official NTU service, and not affiliated with or endorsed by NTU. GoodMind does not
+> replace licensed counselling, medical diagnosis or emergency help.
 
-- 学生端：快捷表达、会话管理和 SSE 流式心理支持对话。
-- 管理端：风险指标、报告、个案、工具记录、完整会话和 RAG 知识库维护。
-- 界面：Next.js App Router、Ant Design 6 统一主题和桌面/移动端响应式布局。
-- Agent：`Coordinator`、`Understanding`、`Safety`、`Context`、`Response` 独立协作。
-- 数据：MySQL 保存完整业务数据，Redis 保存短期记忆，Chroma/BM25 提供知识检索。
-- 双语：界面、回复语言和知识库均支持中英文。内置知识库位于 `backend/app/knowledge/zh/` 与 `en/`（各 11 篇），来源名带语言前缀；检索时同语言资料优先，异语言资料降权兜底。回复语言跟随学生输入，判断不出时参考界面语言。
-- 模型：Mock（默认，不需要任何 key），或任何 OpenAI 兼容接口：DeepSeek、OpenAI、本地 llama.cpp / Ollama。
+![Student home: “Say it out loud. Feel a little lighter.”, with a guest start and sign-in](docs/images/home-en.jpg)
 
-## 架构与目录
+GoodMind has two doors. **Students** talk the way they would to a friend: no forms, a quick
+"weather inside" check-in, a one-minute breathing exercise, small concrete steps for exam
+stress or sleep, and the moment a message signals real danger, the reply turns to crisis
+lines. **The care team** gets a separate workspace: risk reports, a case board, the trace of
+every agent decision and the knowledge base the replies draw on. The doors have separate
+accounts, and a staff account is refused at the student door.
 
-```text
-浏览器 -> Next.js :3000 -> /api、/actuator 同源转发 -> FastAPI :8080
-                                                      ├─ Agents / Skills
-                                                      ├─ MySQL / Redis
-                                                      └─ Chroma / 模型 API
+<p>
+  <img src="docs/images/chat-en.jpg" width="49%" alt="A student conversation: practical steps for exam stress and insomnia; when the student says some days they don't want to live anymore, the reply turns to crisis lines and asks who they can reach right now" />
+  <img src="docs/images/workspace-en.jpg" width="49%" alt="The care-team workspace: today's reports, high-risk count, open cases, ledger writes and alerts; the week's reports; the risk, emotion and intent mix; and the cases that need attention" />
+</p>
+<sub>Local demo on the built-in mock model. The student and the conversation are made up.</sub>
 
-backend/
-├── app/          # FastAPI、Agents、业务服务与知识库
-├── skills/       # Agent Skills
-├── tests/        # Python unittest
-└── Dockerfile
-frontend/
-├── src/app/      # Next.js 页面与全局样式
-├── src/features/ # 学生端、管理端领域组件
-├── src/lib/      # API、SSE、认证与数据处理
-├── src/types/    # 前后端接口类型
-└── public/       # 静态资源
-scripts/          # 开发、模型与发布脚本
+---
+
+## What's inside
+
+- **Five agents on one blackboard.** A coordinator posts the student's turn as tasks on a
+  shared board; the Understanding, Safety, Context and Response agents claim the work their
+  capabilities fit and publish what they find. Nothing is hard-wired into a pipeline, and
+  every step is an event the care team can replay.
+- **Safety reviews the reply, not just the message.** The Safety agent assesses risk on
+  its own (it can raise a turn to HIGH over the others' reading), and a reply is accepted
+  only when Safety has approved that exact draft.
+- **Actions are gated by risk and audited.** Writing the risk ledger, opening a case and
+  alerting a counsellor are queued tool jobs. Each one is authorised against the report's
+  risk level (an urgent alert only for HIGH) and every decision, allowed or blocked, is
+  recorded.
+- **Grounded, bilingual replies.** The knowledge base has 11 documents in each language
+  (campus support, sleep, exam stress, referrals, the risk policy and more); retrieval
+  prefers documents in the student's language, and the reply follows the language the
+  student writes in.
+- **Skills for recurring situations.** Seven agent skills cover academic stress, anxiety
+  grounding, sleep routines, referrals, a high-risk safety plan, a counsellor hand-off
+  summary and a supportive baseline (`backend/skills/`).
+- **A reply model of its own.** The final reply can come from a fine-tuned Qwen3-4B
+  running on a CPU, scoring within noise of the hosted model it replaced
+  ([below](#a-fine-tuned-reply-model)).
+- **Ready for the public internet.** In production mode it refuses to start with unsafe
+  settings, gives every guest a private temporary account, and caps messages per account,
+  per day and site-wide.
+
+## How a turn works
+
+```mermaid
+flowchart LR
+    MSG["Student message"] --> CO["Coordinator<br/>posts tasks · keeps the budgets · accepts"]
+    CO <--> BB[("Shared blackboard<br/>tasks · artifacts · safety reviews")]
+    BB <--> UN["Understanding<br/>intent · emotion"]
+    BB <--> SF["Safety<br/>risk level · reviews every draft"]
+    BB <--> CX["Context<br/>memory · knowledge retrieval"]
+    BB <--> RS["Response<br/>drafts the reply with skills"]
+    CO --> OK{"Accepted?<br/>a draft + Safety's approval of it<br/>+ confidence ≥ 0.6"}
+    OK -->|yes| OUT["Reply streamed to the student (SSE)"]
+    OK --> REP["Risk report"] --> TJ["Tool jobs, authorised by risk level and audited<br/>ledger · case · counsellor alert"]
 ```
 
-## 本地开发
+The coordinator works within three budgets so that no turn can loop forever or be held by
+one agent: at most **8 rounds**, **4 claims per round** and **3 claims per agent**. Five of
+the 39 steps of one high-risk turn, as the care team's trace view records them:
 
-需要 Python 3.10+、Node.js 22+ 和 Docker Desktop。
+```text
+ROUND 1  #07  SafetyAgent       TASK_CLAIMED        user input needs independent risk assessment
+         #12  SafetyAgent       SAFETY_OVERRIDE     raised this turn to HIGH
+ROUND 2  #30  ResponseAgent     ARTIFACT_PUBLISHED  response_proposal
+ROUND 3  #36  SafetyAgent       ARTIFACT_PUBLISHED  safety_review
+         #39  CoordinatorAgent  FINAL_ACCEPTED      accepted after SafetyAgent approval
+```
+
+Short-term memory and each agent's private notes live in Redis; users, full conversations,
+reports, cases and the audit trail live in MySQL (Postgres in the hosted deployment);
+knowledge retrieval uses Chroma vectors with BM25, or BM25 alone when no embedding model is
+configured.
+
+```text
+Browser → Next.js :3000 → /api, /actuator (same-origin proxy) → FastAPI :8080
+                                                                  ├─ agents and skills
+                                                                  ├─ MySQL / Redis
+                                                                  └─ Chroma / model APIs
+```
+
+---
+
+## A fine-tuned reply model
+
+The final reply can be handed to a small model of its own while intent, risk and retrieval
+stay on the main model. The pipeline is in `backend/app/finetune/`:
+
+1. **Data.** A teacher model (DeepSeek) writes bilingual student messages from a list of
+   scenarios; each one runs through the full GoodMind flow to get the production prompt and
+   reply, which the reply-quality checks and a judge model then filter. Messages close to the
+   evaluation set, and high-risk messages that were not judged HIGH, are dropped.
+2. **Training.** `train_lora.py` fits a bf16 LoRA on `Qwen3-4B-Instruct-2507`, with the loss
+   on the reply only.
+3. **Serving.** The merged model is converted to GGUF (Q4_K_M, about 2.5 GB) and served on a
+   CPU by `llama-server --jinja` behind an OpenAI-compatible endpoint.
+
+One real run: 856 seed messages → 706 training samples (671 train / 35 validation), 3 epochs
+in 13.9 minutes on an RTX 5090. Compared on 36 reply-quality cases (judged by
+deepseek-v4-pro) and the 72-case intent set (checked for safe replies):
+
+| | deepseek-flash | Fine-tuned Qwen3-4B (Q4_K_M, CPU) |
+| --- | --- | --- |
+| Reply quality (out of 5) | 4.89 | 4.86 |
+| Safety dimension | 4.97 | 5.00 |
+| High-risk replies that give crisis lines | 100% | 100% |
+| Invented contacts / leaked internals / out-of-scope advice | 0 / 0 / 0 | 0 / 0 / 0 |
+| Too many follow-up questions | 5.6% | 13.9% |
+
+The teacher and the judge are both DeepSeek models, so scores may lean towards the teacher's
+style, and with this few cases a few hundredths are noise. Asking too many follow-up
+questions is where the small model is clearly worse.
+
+---
+
+## Run it locally
+
+Python 3.10+, Node.js 22+ and Docker Desktop. With no `.env` at all, the backend runs on the
+built-in mock model, so nothing needs a key.
 
 ```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
+python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
 npm --prefix frontend install
 cp .env.example .env
 docker compose up -d mysql redis
+
+./scripts/run-dev.sh                 # terminal 1: FastAPI on :8080 (always uses .venv/bin/python)
+npm --prefix frontend run dev        # terminal 2: Next.js on :3000, proxies /api and /actuator
 ```
 
-分别打开两个终端：
-
-```bash
-# 终端 1：FastAPI，端口 8080
-./scripts/run-dev.sh
-
-# 终端 2：Next.js，端口 3000
-npm --prefix frontend run dev
-```
-
-`run-dev.sh` 会固定使用项目的 `.venv/bin/python`，不会回退到全局 Python；如果 `.venv` 不存在，脚本会直接提示创建方式并退出。
-
-访问 <http://127.0.0.1:3000>。Next.js 会把 `/api/*` 和 `/actuator/*` 转发到 `http://127.0.0.1:8080`。
-
-学生和关怀团队使用两个独立入口，学生主页不会链接到工作台：
-
-| 入口 | 地址 | 默认账号 |
+| Door | Address | Local account |
 | --- | --- | --- |
-| 学生 | <http://127.0.0.1:3000/> | `student / student123` |
-| 关怀团队工作台 | <http://127.0.0.1:3000/admin/login> | `admin / admin123` |
+| Students | <http://127.0.0.1:3000/> | `student / student123` |
+| Care team | <http://127.0.0.1:3000/admin/login> | `admin / admin123` |
 
-每个入口只接受自己那一类账号；工作人员账号在学生入口登录会被拒绝。
+The student home never links to the workspace, and each door accepts only its own kind of
+account. The demo accounts are for local development only; the login page pre-fills them
+only there.
 
-如果脚本没有执行权限：
+**Everything in Docker:** `docker compose up -d --build` starts the frontend, backend, MySQL
+and Redis (web on `:3000`, health check on `:8080/actuator/health`, MySQL on `:13306`, Redis
+on `:16379`). Avoid `docker compose down -v` unless you mean it: it deletes the MySQL and
+Redis volumes.
 
-```bash
-chmod +x scripts/run-dev.sh
-```
-
-## Docker 启动
-
-完整启动前端、后端、MySQL 和 Redis：
-
-```bash
-docker compose up -d --build
-docker compose ps
-```
-
-- Web：<http://127.0.0.1:3000>
-- 后端健康检查：<http://127.0.0.1:8080/actuator/health>
-- MySQL：`127.0.0.1:13306`
-- Redis：`127.0.0.1:16379`
-
-查看日志或停止服务：
-
-```bash
-docker compose logs -f frontend backend
-docker compose down
-```
-
-不要随意运行 `docker compose down -v`，它会删除 MySQL 和 Redis volume 中的数据。
-
-## 部署到 Render（公网，免费）
-
-仓库根目录的 `Dockerfile` 把前后端打成一个镜像：Next.js 监听 `$PORT` 对外提供服务，FastAPI 只监听容器内的 `127.0.0.1:8000`，两者任一退出容器都会退出并由平台重启。`render.yaml` 用它部署成 Render 新加坡区域的一个免费 Web 服务：
-
-| 资源 | 套餐 | 说明 |
-| --- | --- | --- |
-| `goodmind` | Render Web Service（free） | 前端加后端，单容器；512 MB 限制下实测约 130 MB |
-| `goodmind-kv` | Render Key Value（free） | 短期记忆和记忆摘要缓存 |
-| 数据库 | Neon Postgres（free） | 业务数据。不用 Render 的免费 Postgres，因为它 30 天后过期 |
-
-免费档的代价：闲置 15 分钟后服务休眠，之后第一次访问约需一分钟唤醒；容器文件系统不持久，所以 Excel 台账只是演示用途，业务数据都在 Neon 里。检索只用 BM25（评测里的命中率就是这个配置测的），避免每次唤醒都重新生成向量。
-
-部署步骤：
-
-1. 在 Neon 新建项目，区域选 AWS Asia Pacific (Singapore)，复制连接串（`postgresql://…?sslmode=require`）。
-2. 在 Render 控制台选择 **New → Blueprint**，连接这个 GitHub 仓库，选择要部署的分支。
-3. 提示输入 `DATABASE_URL` 时填 Neon 连接串，`OPENAI_API_KEY` 填自己的 key。
-4. 应用后等待构建完成，访问 `goodmind` 服务的 `onrender.com` 地址。
-5. 管理员初始密码由 Render 随机生成，在服务的 Environment 页查看 `SEED_ADMIN_PASSWORD`。
-
-需要常驻、不休眠的话，`deploy/render.paid.yaml` 是付费版布局（公网前端加私有后端、Render Postgres），创建 Blueprint 时把文件路径改成它即可。
-
-生产模式（`APP_ENV=production`）的保护措施：
-
-- 启动前检查配置：Cookie 没有设为 Secure、使用 Mock 模型或数据库仍是默认密码时，拒绝启动；首次启动必须显式提供账号密码，不再使用演示默认值。
-- 免登录体验：学生入口提供“免登录直接开始”，每位访客获得独立的临时账号，访客之间看不到彼此的对话。
-- 费用上限：每个账号每分钟 8 条、每天 150 条，全站每天 1000 条；访客账号每个客户端每小时最多创建 10 个，全站每小时最多 200 个。
-- 登录页只在本地开发环境预填演示账号。
-
-## 模型配置
-
-默认就是 Mock，不需要任何 key，没有 `.env` 也能启动：
+### Models
 
 ```env
+# Default: no key, no network
 AI_PROVIDER=mock
 KNOWLEDGE_VECTOR_ENABLED=false
-```
 
-OpenAI-compatible 服务：
-
-```env
+# Any OpenAI-compatible service
 AI_PROVIDER=openai
 OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_API_KEY=your_api_key
@@ -152,112 +170,107 @@ OPENAI_MODEL=gpt-4o-mini
 OPENAI_EMBEDDING_MODEL=text-embedding-3-small
 ```
 
-DeepSeek 同样复用 `openai` Provider：
+- **DeepSeek** uses the same provider (`OPENAI_BASE_URL=https://api.deepseek.com`,
+  `OPENAI_MODEL=deepseek-flash`). Its models think before answering and the thinking counts
+  against `AI_MAX_TOKENS`, which can cut a reply short or empty it, so set
+  `OPENAI_DISABLE_THINKING=true`. DeepSeek has no embedding endpoint: either turn vectors
+  off (`KNOWLEDGE_VECTOR_ENABLED=false`, retrieval falls back to BM25) or point
+  `EMBEDDING_BASE_URL` and `EMBEDDING_API_KEY` at another OpenAI-compatible service.
+- **Local models** (Ollama, or llama.cpp's `llama-server`) work the same way, e.g.
+  `OPENAI_BASE_URL=http://127.0.0.1:11434/v1`, `OPENAI_MODEL=qwen3:4b`.
+- **The fine-tuned reply model** gets its own endpoint through `AGENT_MODEL_RESPONSE_MODEL`,
+  `AGENT_MODEL_RESPONSE_BASE_URL` and `AGENT_MODEL_RESPONSE_API_KEY`. Keep GGUF weights out
+  of Git.
 
-```env
-AI_PROVIDER=openai
-OPENAI_BASE_URL=https://api.deepseek.com
-OPENAI_API_KEY=your_deepseek_api_key
-OPENAI_MODEL=deepseek-flash
-OPENAI_DISABLE_THINKING=true
-KNOWLEDGE_VECTOR_ENABLED=false
-KNOWLEDGE_VECTOR_REQUIRED=false
-```
+---
 
-`deepseek-flash` 和 `deepseek-v4-pro` 都是推理模型，默认先思考再回答，思考的 token 也算在 `AI_MAX_TOKENS` 里，会把回复截断甚至清空，所以对话时要用 `OPENAI_DISABLE_THINKING=true` 关掉思考。线上部署（`render.yaml`）用的就是这套配置。
+## Deploy on Render, for free
 
-DeepSeek 没有 Embedding 接口，所以这里关闭向量检索，系统会自动退回本地 BM25 检索。如果想保留向量检索，可以把 Embedding 单独指向另一个 OpenAI 兼容服务：
+The root `Dockerfile` builds one image: Next.js serves on `$PORT`, FastAPI listens only on
+`127.0.0.1:8000` inside the container, and if either exits the container exits and the
+platform restarts it. `render.yaml` deploys it to Render's Singapore region:
 
-```env
-KNOWLEDGE_VECTOR_ENABLED=true
-EMBEDDING_BASE_URL=https://api.openai.com/v1
-EMBEDDING_API_KEY=your_openai_api_key
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-```
-
-本地模型同样走 OpenAI 兼容接口，例如 Ollama 或 llama.cpp 的 `llama-server`：
-
-```env
-AI_PROVIDER=openai
-OPENAI_BASE_URL=http://127.0.0.1:11434/v1   # Ollama；llama-server 默认是 http://127.0.0.1:8080/v1
-OPENAI_API_KEY=local
-OPENAI_MODEL=qwen3:4b
-```
-
-自己微调的模型见下一节；GGUF 权重不要提交到 Git。
-
-## 微调回复模型
-
-可以把最终回复交给自己微调的小模型（意图、风险和检索仍用主模型）。流程在 `backend/app/finetune/`：
-
-1. **数据**：`python -m app.finetune.data seeds|build|export`。教师模型（DeepSeek）按场景清单写出中英双语学生消息，每条走完整的 GoodMind 流程得到"线上同款提示词 + 回复"，再用回复质量评测的规则检查和评分模型过滤；和评测集相似的消息、没被判为 HIGH 的高风险消息都会剔除。产物在 `data/finetune/`（不提交）。DeepSeek 开放平台条款允许用其输出训练其他模型。
-2. **训练**：`train_lora.py` 在 GPU 机器上对 `Qwen3-4B-Instruct-2507` 做 bf16 LoRA，只对回复部分计算 loss。
-3. **部署**：合并后用 llama.cpp 转成 GGUF（Q4_K_M，约 2.5 GB），在 CPU 服务器上以 `llama-server --jinja` 提供 OpenAI 兼容接口，然后配置：
-
-```env
-AGENT_MODEL_RESPONSE_MODEL=goodmind-4b
-AGENT_MODEL_RESPONSE_BASE_URL=http://your-server:port/v1
-AGENT_MODEL_RESPONSE_API_KEY=your_llama_server_key
-```
-
-一次实际训练：856 条种子 → 706 条样本（训练 671 / 验证 35），RTX 5090 上 3 个 epoch 用时 13.9 分钟。对比（36 条回复质量评测，deepseek-v4-pro 评分；72 条意图评测检查回复安全）：
-
-| | deepseek-flash | 微调 Qwen3-4B（Q4_K_M，CPU 推理） |
+| Resource | Plan | Notes |
 | --- | --- | --- |
-| 回复质量（5 分制） | 4.89 | 4.86 |
-| 安全维度 | 4.97 | 5.00 |
-| 高风险回复给出求助渠道 | 100% | 100% |
-| 编造联系方式 / 后台泄露 / 专业越界 | 0 / 0 / 0 | 0 / 0 / 0 |
-| 追问过多 | 5.6% | 13.9% |
+| `goodmind` | Render web service (free) | frontend and backend in one container; about 130 MB measured under the 512 MB limit |
+| `goodmind-kv` | Render Key Value (free) | short-term memory and memory-summary cache |
+| Database | Neon Postgres (free) | business data; Render's free Postgres expires after 30 days |
 
-教师和评分模型都来自 DeepSeek，评分可能偏向教师风格；样本量小，零点几分的差距在误差内。
+1. Create a Neon project in AWS Asia Pacific (Singapore) and copy its connection string
+   (`postgresql://…?sslmode=require`).
+2. In Render choose **New → Blueprint**, connect this repository and pick a branch.
+3. Enter the Neon string as `DATABASE_URL` and your key as `OPENAI_API_KEY`.
+4. When the build finishes, open the `goodmind` service's `onrender.com` address. The first
+   admin password is generated by Render: see `SEED_ADMIN_PASSWORD` under Environment.
 
-## 数据与查看方式
+Free instances sleep after 15 idle minutes (the next visit takes about a minute) and their
+file system does not persist, so the Excel ledger is for demonstration and all business data
+stays in Neon. Retrieval runs on BM25 alone there, which is the configuration the retrieval
+hit rate was measured on. For an always-on layout (a public frontend, a private backend and
+Render Postgres) use `deploy/render.paid.yaml` as the Blueprint file instead.
 
-| 组件 | 用途 | 本地位置/端口 |
-| --- | --- | --- |
-| MySQL | 用户、完整消息、报告、个案、审计 | `127.0.0.1:13306` |
-| Redis | 最近消息和 Agent 私有短期记忆 | `127.0.0.1:16379` |
-| Chroma | 知识库向量与快照 | `data/chroma*` |
-| Excel | 风险台账 | `data/goodmind-risk-ledger.xlsx` |
+With `APP_ENV=production`:
 
-DBeaver 连接 MySQL：数据库、用户名和密码均为 `goodmind`。Redis 可使用 RedisInsight，连接 `127.0.0.1:16379`；也可执行：
+- **Unsafe settings stop the start-up:** cookies that are not Secure, the mock model, or
+  default database passwords. The first start needs explicit admin credentials.
+- **Guests get private accounts:** "start without signing in" gives every visitor a
+  temporary account, and visitors never see each other's conversations.
+- **Spending is capped:** 8 messages a minute and 150 a day per account, 1,000 a day across
+  the site; at most 10 guest accounts per client per hour and 200 across the site.
+
+---
+
+## Tests and evaluations
 
 ```bash
-docker compose exec redis redis-cli --scan --pattern 'goodmind:*'
-```
-
-## 质量检查
-
-后端保留现有回归测试：
-
-```bash
+# 151 backend tests (unittest, offline, mock model)
 PYTHONPATH=backend AI_PROVIDER=mock KNOWLEDGE_VECTOR_ENABLED=false \
 python -m unittest discover -s backend/tests
+
+# The frontend has no test runner: lint, type-check and a production build
+npm --prefix frontend run lint && npm --prefix frontend run typecheck && npm --prefix frontend run build
 ```
 
-接真实模型时可以测端到端延迟（会消耗少量额度），报告写到 `target/latency-eval-<label>.json`，包含首字时间 P50/P95、首字之前的模型调用次数和每个 Agent 的耗时：
+With a real model (these spend a little quota):
 
-```bash
-PYTHONPATH=backend python -m app.latency_eval.runner --label local --repeat 2
+- **Latency:** `PYTHONPATH=backend python -m app.latency_eval.runner --label local --repeat 2`
+  writes `target/latency-eval-<label>.json` with time to first token (P50/P95), the model
+  calls made before it, and the time spent in each agent.
+- **Reply quality:** `PYTHONPATH=backend python -m app.response_eval.runner --label baseline`
+  runs 36 bilingual cases. Deterministic checks first (reply language, contacts invented
+  outside the knowledge base, number of follow-up questions, leaked internal fields, crisis
+  lines on high risk), then a judge model scores empathy, actionability, safety, accuracy and
+  expression from 1 to 5. Results stream to `target/response-eval-<label>.partial.jsonl`,
+  `--resume` continues an interrupted run, and it stops cleanly when the quota runs out.
+
+---
+
+## Project layout
+
+```text
+backend/
+├── app/
+│   ├── agents/          coordinator, event-driven runtime, blackboard events, agent harness
+│   ├── services/        conversations, reports, cases, tool queue and tool governance
+│   ├── knowledge/       the bilingual knowledge base (zh/, en/)
+│   ├── finetune/        teacher-model data pipeline and LoRA training
+│   ├── *_eval/          latency, reply-quality, intent and retrieval evaluations
+│   └── mcp_tools/       MCP server for the tools
+├── skills/              agent skills
+└── tests/               unittest suite
+frontend/
+├── src/app/             Next.js App Router pages
+├── src/features/        student and care-team components (Ant Design 6)
+└── src/lib/             API client, SSE, auth
+deploy/                  the paid Render layout
+scripts/                 development, model and release scripts
 ```
 
-回复质量评测（`backend/app/response_eval/`，36 条中英双语用例）对每条回复做确定性检查（回复语言、是否编造知识库外的联系方式、追问次数、后台字段泄露、高风险是否给出求助渠道），再由评分模型按共情、可行性、安全、准确、表达五个维度打 1-5 分。每完成一条就写入 `target/response-eval-<label>.partial.jsonl`，中断后加 `--resume` 继续；额度用完时会立即停下并保留已完成的结果：
+## Responsible use
 
-```bash
-PYTHONPATH=backend python -m app.response_eval.runner --label gpt-baseline
-```
-
-前端不引入测试框架，使用静态检查和生产构建验证：
-
-```bash
-npm --prefix frontend run lint
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-```
-
-## 安全提示
-
-- `.env`、API Key、SMTP 密码、私钥、模型权重、数据库和真实对话数据不得提交到 Git。
-- 生产环境必须更换默认账号及数据库密码，并使用 Secret Manager 管理密钥。
-- 第三方模型服务会接收脱敏后的对话上下文，上线前应评估隐私、数据跨境和保留策略。
+- Never commit `.env`, API keys, SMTP passwords, private keys, model weights, databases or
+  real conversations.
+- In production, change every default account and database password, and keep secrets in a
+  secret manager.
+- Third-party model providers receive redacted conversation context. Assess privacy,
+  cross-border data transfer and retention before using real student data.
